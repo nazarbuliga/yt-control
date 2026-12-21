@@ -41,6 +41,8 @@ class AnalyzeVideoUseCaseTest {
     @Before
     fun setUp() {
         appDao = mockk(relaxed = true)
+        coEvery { appDao.getChannelRule(any()) } returns null
+        coEvery { appDao.getCachedClassification(any()) } returns null
         preferences = mockk()
         geminiApiService = mockk()
         val parser = ActionParser(Json { ignoreUnknownKeys = true; isLenient = true })
