@@ -1,0 +1,112 @@
+package com.example.ytgeminicontrol.domain.usecase
+
+import com.example.ytgeminicontrol.data.local.AppDao
+import com.example.ytgeminicontrol.domain.model.AppSettings
+import com.example.ytgeminicontrol.domain.model.ContentCategory
+import com.example.ytgeminicontrol.domain.model.ContentClassification
+import com.example.ytgeminicontrol.domain.model.WatchStats
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import javax.inject.Inject
+import javax.inject.Singleton
+
+enum class BlockReasonType {
+    SHORTS_BLOCKED,
+    CONTENT_BLOCKED,
+    DAILY_LIMIT_EXCEEDED
+}
+
+sealed interface LimitDecision {
+    data object Allow : LimitDecision
+    data class Block(
+        val type: BlockReasonType,
+        val message: String
+    ) : LimitDecision
+}
+
+@Singleton
+class CheckDailyLimitUseCase @Inject constructor(
+    private val appDao: AppDao
+) {
+    fun evaluate(
+        classification: ContentClassification,
+        stats: WatchStats,
+        settings: AppSettings
+    ): LimitDecision {
+        // Shorts check
+        if (classification.category == ContentCategory.SHORTS &&
+            (settings.blockShorts || !classification.allow)
+        ) {
+            return LimitDecision.Block(
+                type = BlockReasonType.SHORTS_BLOCKED,
+                message = "YouTube Shorts заблоковано"
+            )
+        }
+
+        // Explicitly disallowed content (blacklist or harmful/prohibited)
+        if (!classification.allow) {
+            return LimitDecision.Block(
+                type = BlockReasonType.CONTENT_BLOCKED,
+                message = classification.reason.ifBlank { "Контент заблоковано правилами" }
+            )
+        }
+
+        // Education / self-development has no daily time limit
+        if (classification.category == ContentCategory.EDUCATION) {
+            return LimitDecision.Allow
+        }
+
+        // Entertainment / Shorts (when shorts not outright blocked) consume daily limit
+        return if (stats.isLimitExceeded) {
+            LimitDecision.Block(
+                type = BlockReasonType.DAILY_LIMIT_EXCEEDED,
+                message = "Денний ліміт розважального контенту (${settings.dailyLimitMinutes} хв) вичерпано"
+            )
+        } else {
+            LimitDecision.Allow
+        }
+    }
+
+    suspend fun getTodayStats(
+        dailyLimitMinutes: Int,
+        date: String = todayDateKey()
+    ): WatchStats {
+        val entity = appDao.getDailyStats(date)
+        return WatchStats(
+            date = date,
+            educationSeconds = entity?.educationSeconds ?: 0L,
+            entertainmentSeconds = entity?.entertainmentSeconds ?: 0L,
+            blockedCount = entity?.blockedCount ?: 0,
+            dailyLimitMinutes = dailyLimitMinutes
+        )
+    }
+
+    suspend fun recordWatchDuration(
+        category: ContentCategory,
+        rawDeltaSeconds: Long,
+        date: String = todayDateKey()
+    ) {
+        val clampedSeconds = clampWatchDelta(rawDeltaSeconds)
+        if (clampedSeconds <= 0L) return
+        val isEducation = category == ContentCategory.EDUCATION
+        appDao.addWatchSeconds(
+            date = date,
+            isEducation = isEducation,
+            deltaSeconds = clampedSeconds
+        )
+    }
+
+    suspend fun recordBlockedEvent(date: String = todayDateKey()) {
+        appDao.recordBlock(date)
+    }
+
+    fun clampWatchDelta(rawDeltaSeconds: Long): Long =
+        rawDeltaSeconds.coerceIn(0L, MAX_SINGLE_TICK_SECONDS)
+
+    companion object {
+        const val MAX_SINGLE_TICK_SECONDS = 60L
+        private val DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
+
+        fun todayDateKey(): String = LocalDate.now().format(DATE_FORMATTER)
+    }
+}

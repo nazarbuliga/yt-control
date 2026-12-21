@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FocusTube</string>
+    <string name="app_subtitle">Спокійний контроль YouTube з Gemini AI</string>
+    <string name="accessibility_service_label">FocusTube YouTube Guard</string>
+    <string name="accessibility_service_description">Аналізує назви відео та канали в YouTube за допомогою Gemini AI для контролю щоденного ліміту розважального контенту та блокування Shorts.</string>
+
+    <string name="tab_overview">Огляд</string>
+    <string name="tab_rules">Правила</string>
+    <string name="tab_settings">Налаштування</string>
+
+    <string name="status_active">Активно</string>
+    <string name="status_inactive">Вимкнено</string>
+
+    <string name="action_show_key">Показати ключ</string>
+    <string name="action_hide_key">Сховати ключ</string>
+    <string name="action_cancel">Скасувати</string>
+    <string name="action_confirm">Підтвердити</string>
+    <string name="action_delete_rule">Видалити правило</string>
+</resources>
