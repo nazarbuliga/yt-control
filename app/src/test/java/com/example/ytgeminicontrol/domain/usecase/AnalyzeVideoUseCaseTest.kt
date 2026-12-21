@@ -64,7 +64,7 @@ class AnalyzeVideoUseCaseTest {
         assertFalse(result.allow)
         assertEquals(ContentCategory.SHORTS, result.category)
         assertEquals(ClassificationSource.LOCAL_SHORTS_RULE, result.source)
-        coVerify(exactly = 0) { geminiApiService.generateContent(any(), any()) }
+        coVerify(exactly = 0) { geminiApiService.generateContent(any(), any(), any()) }
     }
 
     @Test
@@ -79,7 +79,7 @@ class AnalyzeVideoUseCaseTest {
         assertFalse(result.allow)
         assertEquals(ContentCategory.SHORTS, result.category)
         assertEquals(ClassificationSource.LOCAL_SHORTS_RULE, result.source)
-        coVerify(exactly = 0) { geminiApiService.generateContent(any(), any()) }
+        coVerify(exactly = 0) { geminiApiService.generateContent(any(), any(), any()) }
     }
 
     @Test
@@ -100,7 +100,7 @@ class AnalyzeVideoUseCaseTest {
         assertTrue(result.allow)
         assertEquals(ContentCategory.EDUCATION, result.category)
         assertEquals(ClassificationSource.WHITELIST, result.source)
-        coVerify(exactly = 0) { geminiApiService.generateContent(any(), any()) }
+        coVerify(exactly = 0) { geminiApiService.generateContent(any(), any(), any()) }
     }
 
     @Test
@@ -123,7 +123,7 @@ class AnalyzeVideoUseCaseTest {
         assertTrue(result.allow)
         assertEquals(ContentCategory.EDUCATION, result.category)
         assertEquals(ClassificationSource.DB_CACHE, result.source)
-        coVerify(exactly = 0) { geminiApiService.generateContent(any(), any()) }
+        coVerify(exactly = 0) { geminiApiService.generateContent(any(), any(), any()) }
     }
 
     @Test
@@ -132,7 +132,7 @@ class AnalyzeVideoUseCaseTest {
         coEvery { preferences.getSettingsSnapshot() } returns AppSettings(apiKey = "test-key")
         coEvery { appDao.getChannelRule(any()) } returns null
         coEvery { appDao.getCachedClassification(video.cacheKey) } returns null
-        coEvery { geminiApiService.generateContent(eq("test-key"), any()) } returns GeminiResponse(
+        coEvery { geminiApiService.generateContent(any(), eq("test-key"), any()) } returns GeminiResponse(
             candidates = listOf(
                 GeminiCandidate(
                     content = GeminiResponseContent(
@@ -163,7 +163,7 @@ class AnalyzeVideoUseCaseTest {
             429,
             "{}".toResponseBody("application/json".toMediaType())
         )
-        coEvery { geminiApiService.generateContent(any(), any()) } throws HttpException(errorResponse)
+        coEvery { geminiApiService.generateContent(any(), any(), any()) } throws HttpException(errorResponse)
 
         val result = useCase(
             video = video,
@@ -180,7 +180,7 @@ class AnalyzeVideoUseCaseTest {
         val video = VideoInfo(title = "Cancelled Video", channel = "TestChannel", isShorts = false)
         coEvery { appDao.getChannelRule(any()) } returns null
         coEvery { appDao.getCachedClassification(video.cacheKey) } returns null
-        coEvery { geminiApiService.generateContent(any(), any()) } throws CancellationException("cancelled")
+        coEvery { geminiApiService.generateContent(any(), any(), any()) } throws CancellationException("cancelled")
 
         useCase(
             video = video,

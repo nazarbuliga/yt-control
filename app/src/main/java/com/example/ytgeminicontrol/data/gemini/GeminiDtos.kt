@@ -23,13 +23,7 @@ data class GeminiPart(
 data class GeminiGenerationConfig(
     val temperature: Double = 0.0,
     val maxOutputTokens: Int = 64,
-    val responseMimeType: String = "application/json",
-    val thinkingConfig: GeminiThinkingConfig = GeminiThinkingConfig(thinkingBudget = 0)
-)
-
-@Serializable
-data class GeminiThinkingConfig(
-    val thinkingBudget: Int = 0
+    val responseMimeType: String = "application/json"
 )
 
 @Serializable

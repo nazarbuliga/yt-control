@@ -5,7 +5,6 @@ import com.example.ytgeminicontrol.data.gemini.GeminiContent
 import com.example.ytgeminicontrol.data.gemini.GeminiGenerationConfig
 import com.example.ytgeminicontrol.data.gemini.GeminiPart
 import com.example.ytgeminicontrol.data.gemini.GeminiRequest
-import com.example.ytgeminicontrol.data.gemini.GeminiThinkingConfig
 import com.example.ytgeminicontrol.data.local.AppDao
 import com.example.ytgeminicontrol.data.local.DataStorePreferences
 import com.example.ytgeminicontrol.data.local.VideoCacheEntity
@@ -45,6 +44,9 @@ class AnalyzeVideoUseCase @Inject constructor(
 
     private val inFlightRequests = ConcurrentHashMap<String, CompletableDeferred<ContentClassification>>()
     private val writeCounter = AtomicInteger(0)
+
+    @Volatile
+    private var preferredModel: String = GeminiApiService.DEFAULT_MODEL
 
     suspend operator fun invoke(
         video: VideoInfo,
@@ -249,55 +251,77 @@ class AnalyzeVideoUseCase @Inject constructor(
         video: VideoInfo,
         apiKey: String
     ): ContentClassification {
-        return try {
-            val prompt = buildCompactPrompt(video)
-            val request = GeminiRequest(
-                contents = listOf(
-                    GeminiContent(
-                        role = "user",
-                        parts = listOf(GeminiPart(text = prompt))
-                    )
-                ),
-                generationConfig = GeminiGenerationConfig(
-                    temperature = 0.0,
-                    maxOutputTokens = 64,
-                    responseMimeType = "application/json",
-                    thinkingConfig = GeminiThinkingConfig(thinkingBudget = 0)
+        val prompt = buildCompactPrompt(video)
+        val request = GeminiRequest(
+            contents = listOf(
+                GeminiContent(
+                    role = "user",
+                    parts = listOf(GeminiPart(text = prompt))
                 )
+            ),
+            generationConfig = GeminiGenerationConfig(
+                temperature = 0.0,
+                maxOutputTokens = 64,
+                responseMimeType = "application/json"
             )
-            val response = geminiApiService.generateContent(apiKey = apiKey, request = request)
-            if (response.error != null) {
-                ContentClassification(
+        )
+
+        val modelsToTry = buildList {
+            add(preferredModel)
+            GeminiApiService.FALLBACK_MODELS.forEach { if (it != preferredModel) add(it) }
+        }
+
+        var lastHttpException: HttpException? = null
+
+        for (model in modelsToTry) {
+            try {
+                val response = geminiApiService.generateContent(
+                    model = model,
+                    apiKey = apiKey,
+                    request = request
+                )
+                preferredModel = model
+                return if (response.error != null) {
+                    ContentClassification(
+                        allow = true,
+                        category = ContentCategory.ENTERTAINMENT,
+                        reason = "Помилка Gemini API (${response.error.code ?: "error"})",
+                        source = ClassificationSource.FALLBACK
+                    )
+                } else {
+                    actionParser.parse(response.firstText())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: HttpException) {
+                lastHttpException = e
+                if (e.code() == 404) {
+                    continue
+                }
+                break
+            } catch (_: Exception) {
+                return ContentClassification(
                     allow = true,
-                    category = ContentCategory.ENTERTAINMENT,
-                    reason = "Помилка Gemini API (${response.error.code ?: "error"})",
+                    category = if (video.isShorts) ContentCategory.SHORTS else ContentCategory.ENTERTAINMENT,
+                    reason = "Немає з'єднання з Gemini API",
                     source = ClassificationSource.FALLBACK
                 )
-            } else {
-                actionParser.parse(response.firstText())
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: HttpException) {
-            val reason = when (e.code()) {
-                401, 403 -> "Невірний або заблокований API-ключ (HTTP ${e.code()})"
-                429 -> "Перевищено ліміт запитів Gemini (HTTP 429)"
-                else -> "Помилка Gemini API (HTTP ${e.code()})"
-            }
-            ContentClassification(
-                allow = true,
-                category = if (video.isShorts) ContentCategory.SHORTS else ContentCategory.ENTERTAINMENT,
-                reason = reason,
-                source = ClassificationSource.FALLBACK
-            )
-        } catch (_: Exception) {
-            ContentClassification(
-                allow = true,
-                category = if (video.isShorts) ContentCategory.SHORTS else ContentCategory.ENTERTAINMENT,
-                reason = "Немає з'єднання з Gemini API",
-                source = ClassificationSource.FALLBACK
-            )
         }
+
+        val httpCode = lastHttpException?.code()
+        val reason = when (httpCode) {
+            401, 403 -> "Невірний або заблокований API-ключ (HTTP $httpCode)"
+            404 -> "Модель Gemini недоступна для цього ключа (HTTP 404)"
+            429 -> "Перевищено ліміт запитів Gemini (HTTP 429)"
+            else -> "Помилка Gemini API (HTTP ${httpCode ?: "unknown"})"
+        }
+        return ContentClassification(
+            allow = true,
+            category = if (video.isShorts) ContentCategory.SHORTS else ContentCategory.ENTERTAINMENT,
+            reason = reason,
+            source = ClassificationSource.FALLBACK
+        )
     }
 
     private fun buildCompactPrompt(video: VideoInfo): String {
