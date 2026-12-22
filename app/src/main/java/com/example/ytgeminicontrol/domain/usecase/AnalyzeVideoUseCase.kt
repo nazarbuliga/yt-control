@@ -10,6 +10,7 @@ import com.example.ytgeminicontrol.data.local.AppDao
 import com.example.ytgeminicontrol.data.local.DataStorePreferences
 import com.example.ytgeminicontrol.data.local.VideoCacheEntity
 import com.example.ytgeminicontrol.data.local.WatchLogEntity
+import com.example.ytgeminicontrol.domain.model.AiProvider
 import com.example.ytgeminicontrol.domain.model.AppSettings
 import com.example.ytgeminicontrol.domain.model.ClassificationSource
 import com.example.ytgeminicontrol.domain.model.ContentCategory
@@ -17,10 +18,25 @@ import com.example.ytgeminicontrol.domain.model.ContentClassification
 import com.example.ytgeminicontrol.domain.model.RuleType
 import com.example.ytgeminicontrol.domain.model.VideoInfo
 import com.example.ytgeminicontrol.domain.parser.ActionParser
+import com.example.ytgeminicontrol.ml.LocalMlDecision
+import com.example.ytgeminicontrol.ml.LocalVideoClassifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.HttpException
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -29,13 +45,16 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.roundToInt
 
 @Singleton
 class AnalyzeVideoUseCase @Inject constructor(
     private val appDao: AppDao,
     private val preferences: DataStorePreferences,
     private val geminiApiService: GeminiApiService,
-    private val actionParser: ActionParser
+    private val actionParser: ActionParser,
+    private val localVideoClassifier: LocalVideoClassifier,
+    private val okHttpClient: OkHttpClient
 ) {
     private val memoryCache: MutableMap<String, CachedEntry> = Collections.synchronizedMap(
         object : LinkedHashMap<String, CachedEntry>(MAX_MEMORY_CACHE_SIZE + 1, 0.75f, true) {
@@ -197,12 +216,41 @@ class AnalyzeVideoUseCase @Inject constructor(
             return classification
         }
 
-        // Tier 2: Gemini 2.5 Flash API (single-flight deduplicated by cacheKey)
+        // Tier 1f: Optional offline local ML classifier (0 API tokens)
+        if (settings.useLocalMlClassifier) {
+            val localMlResult = try {
+                localVideoClassifier.classify(video)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (localMlResult != null) {
+                val reason = formatLocalMlReason(settings.languageTag, localMlResult.probability)
+                when (localMlResult.decision) {
+                    LocalMlDecision.ALLOW -> return ContentClassification(
+                        allow = true,
+                        category = ContentCategory.EDUCATION,
+                        reason = reason,
+                        source = ClassificationSource.LOCAL_ML
+                    )
+                    LocalMlDecision.BLOCK -> return ContentClassification(
+                        allow = false,
+                        category = ContentCategory.ENTERTAINMENT,
+                        reason = reason,
+                        source = ClassificationSource.LOCAL_ML
+                    )
+                    LocalMlDecision.UNCERTAIN -> Unit // Fall through to Gemini API
+                }
+            }
+        }
+
+        // Tier 2: Remote AI API (single-flight deduplicated by cacheKey)
         if (!settings.hasApiKey) {
             return ContentClassification(
                 allow = !(video.isShorts && isDailyLimitExceeded),
                 category = if (video.isShorts) ContentCategory.SHORTS else ContentCategory.ENTERTAINMENT,
-                reason = "API-ключ Gemini не задано (локальний режим)",
+                reason = "API-ключ ${settings.aiProvider.displayName} не задано (локальний режим)",
                 source = ClassificationSource.FALLBACK
             )
         }
@@ -212,7 +260,7 @@ class AnalyzeVideoUseCase @Inject constructor(
             return ContentClassification(
                 allow = true,
                 category = if (video.isShorts) ContentCategory.SHORTS else ContentCategory.ENTERTAINMENT,
-                reason = "Тимчасова пауза запитів Gemini (${remainingSeconds}с)",
+                reason = "Тимчасова пауза запитів ${settings.aiProvider.displayName} (${remainingSeconds}с)",
                 source = ClassificationSource.FALLBACK
             )
         }
@@ -229,10 +277,9 @@ class AnalyzeVideoUseCase @Inject constructor(
         }
 
         return try {
-            val apiResult = callGeminiApi(
+            val apiResult = classifyViaProvider(
                 video = video,
-                apiKey = settings.apiKey,
-                languageTag = settings.languageTag,
+                settings = settings,
                 nowMs = nowMs
             )
 
@@ -270,9 +317,46 @@ class AnalyzeVideoUseCase @Inject constructor(
         }
     }
 
+    private suspend fun classifyViaProvider(
+        video: VideoInfo,
+        settings: AppSettings,
+        nowMs: Long
+    ): ContentClassification {
+        val apiKey = settings.activeApiKey()
+        val customModel = settings.activeCustomModel()
+        return when (settings.aiProvider) {
+            AiProvider.GEMINI -> callGeminiApi(
+                video = video,
+                apiKey = apiKey,
+                customModel = customModel,
+                languageTag = settings.languageTag,
+                nowMs = nowMs
+            )
+            AiProvider.OPENAI,
+            AiProvider.GROQ,
+            AiProvider.OPENROUTER,
+            AiProvider.DEEPSEEK -> callOpenAiCompatibleApi(
+                video = video,
+                provider = settings.aiProvider,
+                apiKey = apiKey,
+                model = settings.effectiveModel(),
+                languageTag = settings.languageTag,
+                nowMs = nowMs
+            )
+            AiProvider.ANTHROPIC -> callAnthropicApi(
+                video = video,
+                apiKey = apiKey,
+                model = settings.effectiveModel(),
+                languageTag = settings.languageTag,
+                nowMs = nowMs
+            )
+        }
+    }
+
     private suspend fun callGeminiApi(
         video: VideoInfo,
         apiKey: String,
+        customModel: String,
         languageTag: String,
         nowMs: Long
     ): ContentClassification {
@@ -289,8 +373,12 @@ class AnalyzeVideoUseCase @Inject constructor(
         )
 
         val modelsToTry = buildList {
-            add(preferredModel)
-            GeminiApiService.FALLBACK_MODELS.forEach { if (it != preferredModel) add(it) }
+            if (customModel.isNotBlank()) {
+                add(customModel)
+            } else {
+                add(preferredModel)
+                GeminiApiService.FALLBACK_MODELS.forEach { if (it != preferredModel) add(it) }
+            }
         }
 
         var lastHttpException: HttpException? = null
@@ -373,6 +461,147 @@ class AnalyzeVideoUseCase @Inject constructor(
         )
     }
 
+    private suspend fun callOpenAiCompatibleApi(
+        video: VideoInfo,
+        provider: AiProvider,
+        apiKey: String,
+        model: String,
+        languageTag: String,
+        nowMs: Long
+    ): ContentClassification = withContext(Dispatchers.IO) {
+        val bodyJson = buildJsonObject {
+            put("model", model)
+            put("temperature", 0.0)
+            put("max_tokens", MAX_OUTPUT_TOKENS)
+            put("response_format", buildJsonObject { put("type", "json_object") })
+            put("messages", buildJsonArray {
+                addJsonObject {
+                    put("role", "system")
+                    put("content", buildSystemInstruction(languageTag))
+                }
+                addJsonObject {
+                    put("role", "user")
+                    put("content", buildUserMetadataPayload(video))
+                }
+            })
+        }.toString()
+
+        val request = Request.Builder()
+            .url(provider.endpointUrl)
+            .addHeader("Authorization", "Bearer $apiKey")
+            .addHeader("Content-Type", "application/json")
+            .apply {
+                if (provider == AiProvider.OPENROUTER) {
+                    addHeader("HTTP-Referer", "https://github.com/nazarbuliga/yt-control")
+                    addHeader("X-Title", "FocusTube")
+                }
+            }
+            .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        executeProviderHttpCall(
+            video = video,
+            providerName = provider.displayName,
+            request = request,
+            nowMs = nowMs
+        ) { rawBody ->
+            val root = providerJson.parseToJsonElement(rawBody).jsonObject
+            val choices = root["choices"]?.jsonArray
+            val firstMsg = choices?.firstOrNull()?.jsonObject?.get("message")?.jsonObject
+            val contentText = firstMsg?.get("content")?.jsonPrimitive?.content.orEmpty()
+            actionParser.parse(contentText)
+        }
+    }
+
+    private suspend fun callAnthropicApi(
+        video: VideoInfo,
+        apiKey: String,
+        model: String,
+        languageTag: String,
+        nowMs: Long
+    ): ContentClassification = withContext(Dispatchers.IO) {
+        val bodyJson = buildJsonObject {
+            put("model", model)
+            put("max_tokens", MAX_OUTPUT_TOKENS)
+            put("temperature", 0.0)
+            put("system", buildSystemInstruction(languageTag))
+            put("messages", buildJsonArray {
+                addJsonObject {
+                    put("role", "user")
+                    put("content", buildUserMetadataPayload(video))
+                }
+            })
+        }.toString()
+
+        val request = Request.Builder()
+            .url(AiProvider.ANTHROPIC.endpointUrl)
+            .addHeader("x-api-key", apiKey)
+            .addHeader("anthropic-version", "2023-06-01")
+            .addHeader("Content-Type", "application/json")
+            .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        executeProviderHttpCall(
+            video = video,
+            providerName = AiProvider.ANTHROPIC.displayName,
+            request = request,
+            nowMs = nowMs
+        ) { rawBody ->
+            val root = providerJson.parseToJsonElement(rawBody).jsonObject
+            val contentArray = root["content"] as? JsonArray
+            val textBlock = contentArray?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.content.orEmpty()
+            actionParser.parse(textBlock)
+        }
+    }
+
+    private fun executeProviderHttpCall(
+        video: VideoInfo,
+        providerName: String,
+        request: Request,
+        nowMs: Long,
+        parseBody: (String) -> ContentClassification
+    ): ContentClassification {
+        return try {
+            okHttpClient.newCall(request).execute().use { response ->
+                val rawBody = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    consecutiveNetworkErrors.set(0)
+                    if (response.code == 429) {
+                        apiCooldownUntilMs = nowMs + RATE_LIMIT_COOLDOWN_MS
+                    }
+                    val reason = when (response.code) {
+                        401, 403 -> "Невірний або заблокований API-ключ $providerName (HTTP ${response.code})"
+                        404 -> "Модель $providerName недоступна (HTTP 404)"
+                        429 -> "Перевищено ліміт запитів $providerName (HTTP 429)"
+                        else -> "Помилка $providerName API (HTTP ${response.code})"
+                    }
+                    return ContentClassification(
+                        allow = true,
+                        category = if (video.isShorts) ContentCategory.SHORTS else ContentCategory.ENTERTAINMENT,
+                        reason = reason,
+                        source = ClassificationSource.FALLBACK
+                    )
+                }
+                consecutiveNetworkErrors.set(0)
+                parseBody(rawBody)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            val errorCount = consecutiveNetworkErrors.incrementAndGet()
+            if (errorCount >= NETWORK_ERROR_THRESHOLD) {
+                apiCooldownUntilMs = nowMs + NETWORK_ERROR_COOLDOWN_MS
+                consecutiveNetworkErrors.set(0)
+            }
+            ContentClassification(
+                allow = true,
+                category = if (video.isShorts) ContentCategory.SHORTS else ContentCategory.ENTERTAINMENT,
+                reason = "Немає з'єднання з $providerName API",
+                source = ClassificationSource.FALLBACK
+            )
+        }
+    }
+
     private fun supportsThinkingConfig(model: String): Boolean =
         model.contains("2.5-flash")
 
@@ -402,7 +631,7 @@ class AnalyzeVideoUseCase @Inject constructor(
         val cachedAtMs: Long
     )
 
-    private fun buildSystemInstruction(languageTag: String): String {
+    private fun resolveNormalizedLanguage(languageTag: String): String {
         val appCompatTag = runCatching {
             androidx.appcompat.app.AppCompatDelegate.getApplicationLocales()
                 .toLanguageTags()
@@ -411,9 +640,22 @@ class AnalyzeVideoUseCase @Inject constructor(
                 .trim()
                 .lowercase()
         }.getOrDefault("")
-        val normalizedLang = languageTag.trim().substringBefore('-').lowercase()
+        return languageTag.trim().substringBefore('-').lowercase()
             .ifBlank { appCompatTag }
             .ifBlank { "uk" }
+    }
+
+    private fun formatLocalMlReason(languageTag: String, probability: Float): String {
+        val pct = (probability * 100f).roundToInt().coerceIn(0, 100)
+        return when (resolveNormalizedLanguage(languageTag)) {
+            "en" -> "Local ML (${pct}%)"
+            "ru" -> "Локальный ML (${pct}%)"
+            else -> "Локальний ML (${pct}%)"
+        }
+    }
+
+    private fun buildSystemInstruction(languageTag: String): String {
+        val normalizedLang = resolveNormalizedLanguage(languageTag)
         val reasonLanguage = when (normalizedLang) {
             "en" -> "English"
             "ru" -> "Russian"
@@ -439,5 +681,7 @@ class AnalyzeVideoUseCase @Inject constructor(
         private const val RATE_LIMIT_COOLDOWN_MS = 60_000L
         private const val NETWORK_ERROR_COOLDOWN_MS = 30_000L
         private const val NETWORK_ERROR_THRESHOLD = 3
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val providerJson = Json { ignoreUnknownKeys = true; isLenient = true }
     }
 }

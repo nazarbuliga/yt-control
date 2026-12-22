@@ -25,7 +25,8 @@ data class DailyWatchStatsEntity(
     val date: String,
     val educationSeconds: Long = 0L,
     val entertainmentSeconds: Long = 0L,
-    val blockedCount: Int = 0
+    val blockedCount: Int = 0,
+    val shortFormSeconds: Long = 0L
 )
 
 @Entity(

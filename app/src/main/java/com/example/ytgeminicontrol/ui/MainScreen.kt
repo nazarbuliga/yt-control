@@ -1,6 +1,9 @@
 package com.example.ytgeminicontrol.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,8 +34,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
@@ -90,16 +97,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ytgeminicontrol.R
+import com.example.ytgeminicontrol.data.local.DailyWatchStatsEntity
+import com.example.ytgeminicontrol.domain.model.AiProvider
 import com.example.ytgeminicontrol.domain.model.AppLanguage
+import com.example.ytgeminicontrol.domain.model.AppSettings
 import com.example.ytgeminicontrol.domain.model.AppThemeMode
 import com.example.ytgeminicontrol.domain.model.ChannelRule
 import com.example.ytgeminicontrol.domain.model.ContentCategory
 import com.example.ytgeminicontrol.domain.model.RuleType
 import com.example.ytgeminicontrol.domain.model.WatchLogItem
 import com.example.ytgeminicontrol.domain.model.WatchStats
+import com.example.ytgeminicontrol.ml.ModelDownloadState
 import com.example.ytgeminicontrol.ui.theme.MinimalPalette
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -130,6 +144,7 @@ fun MainScreen(
     onSelectLanguage: (String) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val downloadState by viewModel.modelDownloadState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -146,7 +161,44 @@ fun MainScreen(
     val clearLogTitle = stringResource(R.string.dialog_clear_log_title)
     val clearLogMsg = stringResource(R.string.dialog_clear_log_msg)
     val clearLabel = stringResource(R.string.action_clear)
+    val confirmLabel = stringResource(R.string.action_confirm)
+    val limitLockTitle = stringResource(R.string.dialog_limit_lock_title)
+    val shortFormLockTitle = stringResource(R.string.dialog_short_form_lock_title)
     val wrongPinError = stringResource(R.string.dialog_pin_error)
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val (count, csv) = viewModel.exportVideoCacheCsv()
+                if (count == 0) {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(context.getString(R.string.msg_export_csv_empty))
+                    return@launch
+                }
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(csv.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open output stream")
+                }
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(
+                    context.getString(R.string.msg_export_csv_success, count)
+                )
+            }.onFailure {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(context.getString(R.string.msg_export_csv_error))
+            }
+        }
+    }
+
+    LaunchedEffect(selectedTabIndex) {
+        if (MainTab.entries[selectedTabIndex] == MainTab.SETTINGS) {
+            viewModel.refreshLocalMlStatus()
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { uiMessage ->
@@ -193,6 +245,8 @@ fun MainScreen(
             when (MainTab.entries[selectedTabIndex]) {
                 MainTab.OVERVIEW -> OverviewTab(
                     state = state,
+                    downloadState = downloadState,
+                    onDownloadLocalMl = { viewModel.downloadLocalMlModel() },
                     onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                     onOpenAppDetailsSettings = onOpenAppDetailsSettings,
                     onOpenOverlaySettings = onOpenOverlaySettings,
@@ -238,9 +292,12 @@ fun MainScreen(
 
                 MainTab.SETTINGS -> SettingsTab(
                     state = state,
+                    downloadState = downloadState,
                     onRequirePin = ::runProtected,
                     onSelectLanguage = onSelectLanguage,
                     onSelectThemeMode = { viewModel.updateThemeMode(it) },
+                    onSelectAiProvider = { viewModel.saveAiProvider(it) },
+                    onSaveCustomModel = { provider, model -> viewModel.saveCustomModel(provider, model) },
                     onSaveApiKey = { newKey ->
                         if (state.settings.hasApiKey && newKey.trim() != state.settings.apiKey) {
                             runProtected { viewModel.saveApiKey(newKey) }
@@ -248,6 +305,9 @@ fun MainScreen(
                             viewModel.saveApiKey(newKey)
                         }
                     },
+                    onToggleLocalMl = { enabled -> viewModel.setUseLocalMlClassifier(enabled) },
+                    onDownloadLocalMl = { viewModel.downloadLocalMlModel() },
+                    onUpdateLocalMlWeights = { viewModel.updateLocalMlWeights() },
                     onRequestClearApiKey = { onCleared ->
                         confirmationDialog = ConfirmationDialogData(
                             title = clearKeyTitle,
@@ -262,10 +322,55 @@ fun MainScreen(
                         )
                     },
                     onSelectLimit = { minutes ->
-                        if (minutes > state.settings.dailyLimitMinutes) {
-                            runProtected { viewModel.updateDailyLimitMinutes(minutes) }
+                        if (state.settings.isLimitLocked()) return@SettingsTab
+                        val limitLabel = if (minutes == 0) {
+                            context.getString(R.string.duration_zero_s)
                         } else {
-                            viewModel.updateDailyLimitMinutes(minutes)
+                            context.getString(R.string.duration_minutes, minutes)
+                        }
+                        confirmationDialog = ConfirmationDialogData(
+                            title = limitLockTitle,
+                            message = context.getString(R.string.dialog_limit_lock_msg, limitLabel),
+                            confirmLabel = confirmLabel,
+                            onConfirm = {
+                                if (minutes > state.settings.dailyLimitMinutes) {
+                                    runProtected { viewModel.updateDailyLimitMinutes(minutes) }
+                                } else {
+                                    viewModel.updateDailyLimitMinutes(minutes)
+                                }
+                            }
+                        )
+                    },
+                    onSelectShortFormLimit = { minutes ->
+                        if (state.settings.isShortFormLimitLocked()) return@SettingsTab
+                        val limitLabel = if (minutes == 0) {
+                            context.getString(R.string.short_form_zero_min)
+                        } else {
+                            context.getString(R.string.duration_minutes, minutes)
+                        }
+                        confirmationDialog = ConfirmationDialogData(
+                            title = shortFormLockTitle,
+                            message = context.getString(R.string.dialog_short_form_lock_msg, limitLabel),
+                            confirmLabel = confirmLabel,
+                            onConfirm = {
+                                if (minutes > state.settings.shortFormDailyLimitMinutes) {
+                                    runProtected { viewModel.updateShortFormDailyLimitMinutes(minutes) }
+                                } else {
+                                    viewModel.updateShortFormDailyLimitMinutes(minutes)
+                                }
+                            }
+                        )
+                    },
+                    onExportCacheCsv = {
+                        if (state.cacheCount == 0) {
+                            scope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                snackbarHostState.showSnackbar(
+                                    context.getString(R.string.msg_export_csv_empty)
+                                )
+                            }
+                        } else {
+                            exportCsvLauncher.launch("focustube_cache_${LocalDate.now()}.csv")
                         }
                     },
                     onSavePin = { viewModel.savePin(it) },
@@ -450,6 +555,8 @@ private fun MinimalSegmentedTabs(
 @Composable
 private fun OverviewTab(
     state: MainUiState,
+    downloadState: ModelDownloadState,
+    onDownloadLocalMl: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenAppDetailsSettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
@@ -476,8 +583,27 @@ private fun OverviewTab(
             )
         }
 
+        if (!state.isLocalMlModelAvailable ||
+            downloadState is ModelDownloadState.Downloading ||
+            downloadState is ModelDownloadState.Error
+        ) {
+            item {
+                InstantOfflineBoostCard(
+                    downloadState = downloadState,
+                    onDownloadClick = onDownloadLocalMl
+                )
+            }
+        }
+
         item {
             DailyLimitCard(stats = state.todayStats)
+        }
+
+        item {
+            FocusDashboardCard(
+                stats = state.todayStats,
+                weeklyStats = state.weeklyStats
+            )
         }
 
         item {
@@ -901,6 +1027,257 @@ private fun DailyLimitCard(stats: WatchStats) {
 }
 
 @Composable
+private fun FocusDashboardCard(
+    stats: WatchStats,
+    weeklyStats: List<DailyWatchStatsEntity>
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val regularSeconds = stats.educationSeconds + stats.entertainmentSeconds
+    val shortFormSeconds = stats.shortFormSeconds
+    val todayTotal = regularSeconds + shortFormSeconds
+
+    val displayDays = remember(weeklyStats, stats) {
+        if (weeklyStats.isEmpty()) {
+            listOf(
+                DailyWatchStatsEntity(
+                    date = stats.date,
+                    educationSeconds = stats.educationSeconds,
+                    entertainmentSeconds = stats.entertainmentSeconds,
+                    blockedCount = stats.blockedCount,
+                    shortFormSeconds = stats.shortFormSeconds
+                )
+            )
+        } else {
+            weeklyStats.sortedBy { it.date }
+        }
+    }
+    val maxDaySeconds = remember(displayDays) {
+        displayDays
+            .maxOf { it.educationSeconds + it.entertainmentSeconds + it.shortFormSeconds }
+            .coerceAtLeast(60L)
+    }
+
+    MinimalCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 40.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(role = Role.Button) { expanded = !expanded },
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.focus_dashboard_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MinimalPalette.InkPrimary,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${formatDuration(regularSeconds)} · ${formatDuration(shortFormSeconds)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MinimalPalette.InkSecondary,
+                maxLines = 1
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                tint = MinimalPalette.InkSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        AnimatedVisibility(visible = expanded) {
+            Column(modifier = Modifier.padding(top = 12.dp)) {
+                HorizontalDivider(color = MinimalPalette.Border)
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = stringResource(R.string.focus_dashboard_today),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MinimalPalette.InkSecondary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                val regularProgress = if (todayTotal <= 0L) {
+                    0f
+                } else {
+                    (regularSeconds.toFloat() / todayTotal.toFloat()).coerceIn(0f, 1f)
+                }
+                DashboardMetricBar(
+                    label = stringResource(R.string.focus_dashboard_regular),
+                    value = formatDuration(regularSeconds),
+                    progress = regularProgress,
+                    barColor = MinimalPalette.AccentDark
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val shortFormLimitLabel = if (stats.shortFormDailyLimitMinutes > 0) {
+                    " / ${stringResource(R.string.duration_minutes, stats.shortFormDailyLimitMinutes)}"
+                } else {
+                    ""
+                }
+                val shortFormProgress = if (stats.shortFormDailyLimitMinutes > 0) {
+                    stats.shortFormProgressFraction
+                } else if (shortFormSeconds > 0L) {
+                    1f
+                } else {
+                    0f
+                }
+                DashboardMetricBar(
+                    label = stringResource(R.string.focus_dashboard_short_form),
+                    value = "${formatDuration(shortFormSeconds)}$shortFormLimitLabel",
+                    progress = shortFormProgress,
+                    barColor = if (stats.isShortFormLimitExceeded && shortFormSeconds > 0L) {
+                        MinimalPalette.NegativeFg
+                    } else {
+                        MinimalPalette.NeutralWarnFg
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.focus_dashboard_blocks),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MinimalPalette.InkSecondary
+                    )
+                    Text(
+                        text = stats.blockedCount.toString(),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MinimalPalette.InkPrimary
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = MinimalPalette.Border)
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = stringResource(R.string.focus_dashboard_last_7_days),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MinimalPalette.InkSecondary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    displayDays.forEach { day ->
+                        val dayRegular = (day.educationSeconds + day.entertainmentSeconds).coerceAtLeast(0L)
+                        val dayShort = day.shortFormSeconds.coerceAtLeast(0L)
+                        val dayTotal = dayRegular + dayShort
+                        val regularFraction = (dayRegular.toFloat() / maxDaySeconds.toFloat()).coerceIn(0f, 1f)
+                        val shortFraction = (dayShort.toFloat() / maxDaySeconds.toFloat()).coerceIn(0f, 1f)
+                        val emptyFraction = (1f - regularFraction - shortFraction).coerceAtLeast(0f)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = day.date.takeLast(5),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MinimalPalette.InkSecondary,
+                                modifier = Modifier.width(42.dp),
+                                maxLines = 1
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(MinimalPalette.SurfaceMuted)
+                            ) {
+                                Row(modifier = Modifier.fillMaxSize()) {
+                                    if (regularFraction > 0.005f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(regularFraction)
+                                                .fillMaxSize()
+                                                .background(MinimalPalette.AccentDark)
+                                        )
+                                    }
+                                    if (shortFraction > 0.005f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(shortFraction)
+                                                .fillMaxSize()
+                                                .background(MinimalPalette.NeutralWarnFg)
+                                        )
+                                    }
+                                    if (emptyFraction > 0.005f) {
+                                        Spacer(modifier = Modifier.weight(emptyFraction))
+                                    }
+                                }
+                            }
+                            Text(
+                                text = formatDuration(dayTotal),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MinimalPalette.InkPrimary,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.width(56.dp),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardMetricBar(
+    label: String,
+    value: String,
+    progress: Float,
+    barColor: Color
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MinimalPalette.InkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelMedium,
+                color = MinimalPalette.InkPrimary,
+                maxLines = 1
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        LinearProgressIndicator(
+            progress = { progress.coerceIn(0f, 1f) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(999.dp)),
+            color = barColor,
+            trackColor = MinimalPalette.SurfaceMuted,
+            strokeCap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
 private fun StatTile(
     label: String,
     value: String,
@@ -1002,16 +1379,20 @@ private fun WatchLogCard(
             )
         }
 
-        if (item.reason.isNotBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = item.reason,
-                style = MaterialTheme.typography.bodySmall,
-                color = MinimalPalette.InkTertiary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(
+                if (item.allowed) {
+                    R.string.moderation_passed
+                } else {
+                    R.string.moderation_failed
+                }
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (item.allowed) MinimalPalette.PositiveFg else MinimalPalette.NegativeFg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
 
         if (item.channel.isNotBlank()) {
             Spacer(modifier = Modifier.height(10.dp))
@@ -1235,23 +1616,151 @@ private fun RulesTab(
 }
 
 @Composable
+private fun InstantOfflineBoostCard(
+    downloadState: ModelDownloadState,
+    onDownloadClick: () -> Unit
+) {
+    MinimalCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Outlined.Bolt,
+                contentDescription = null,
+                tint = MinimalPalette.AccentDark,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.local_ml_boost_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MinimalPalette.InkPrimary
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.local_ml_boost_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MinimalPalette.InkSecondary
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        LocalMlDownloadControls(
+            isModelAvailable = false,
+            downloadState = downloadState,
+            onDownloadAll = onDownloadClick,
+            onUpdateWeights = onDownloadClick,
+            downloadLabelRes = R.string.local_ml_boost_cta
+        )
+    }
+}
+
+@Composable
+private fun LocalMlDownloadControls(
+    isModelAvailable: Boolean,
+    downloadState: ModelDownloadState,
+    onDownloadAll: () -> Unit,
+    onUpdateWeights: () -> Unit,
+    @androidx.annotation.StringRes downloadLabelRes: Int = R.string.settings_local_ml_download_btn
+) {
+    when (downloadState) {
+        is ModelDownloadState.Downloading -> {
+            LinearProgressIndicator(
+                progress = { (downloadState.progressPercent / 100f).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+                color = MinimalPalette.AccentDark,
+                trackColor = MinimalPalette.BorderStrong
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(
+                    R.string.local_ml_downloading_progress,
+                    downloadState.progressPercent,
+                    downloadState.downloadedMb,
+                    downloadState.totalMb
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MinimalPalette.InkSecondary
+            )
+        }
+        is ModelDownloadState.Error -> {
+            Text(
+                text = stringResource(R.string.local_ml_download_error, downloadState.message),
+                style = MaterialTheme.typography.bodySmall,
+                color = MinimalPalette.NegativeFg
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = if (isModelAvailable) onUpdateWeights else onDownloadAll,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MinimalPalette.AccentDark,
+                    contentColor = MinimalPalette.OnAccent
+                )
+            ) {
+                Text(stringResource(R.string.local_ml_retry_btn))
+            }
+        }
+        else -> {
+            if (!isModelAvailable) {
+                Button(
+                    onClick = onDownloadAll,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MinimalPalette.AccentDark,
+                        contentColor = MinimalPalette.OnAccent
+                    )
+                ) {
+                    Text(stringResource(downloadLabelRes))
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onUpdateWeights,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MinimalPalette.BorderStrong)
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_local_ml_update_weights_btn),
+                        color = MinimalPalette.InkPrimary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsTab(
     state: MainUiState,
+    downloadState: ModelDownloadState,
     onRequirePin: (() -> Unit) -> Unit,
     onSelectLanguage: (String) -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
+    onSelectAiProvider: (AiProvider) -> Unit,
+    onSaveCustomModel: (AiProvider, String) -> Unit,
     onSaveApiKey: (String) -> Unit,
+    onToggleLocalMl: (Boolean) -> Unit,
+    onDownloadLocalMl: () -> Unit,
+    onUpdateLocalMlWeights: () -> Unit,
     onRequestClearApiKey: (() -> Unit) -> Unit,
     onSelectLimit: (Int) -> Unit,
+    onSelectShortFormLimit: (Int) -> Unit,
+    onExportCacheCsv: () -> Unit,
     onSavePin: (String) -> Unit,
     onClearPin: () -> Unit,
     onRequestClearCache: () -> Unit,
     onRequestClearLog: () -> Unit
 ) {
-    var apiKeyInput by rememberSaveable(state.settings.apiKey) {
+    var apiKeyInput by rememberSaveable(state.settings.aiProvider, state.settings.apiKey) {
         mutableStateOf(state.settings.apiKey)
     }
-    var showApiKey by remember { mutableStateOf(false) }
+    var customModelInput by rememberSaveable(
+        state.settings.aiProvider,
+        state.settings.activeCustomModel()
+    ) {
+        mutableStateOf(state.settings.activeCustomModel())
+    }
+    var showApiKey by remember(state.settings.aiProvider) { mutableStateOf(false) }
     var pinInput by rememberSaveable { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
 
@@ -1311,12 +1820,58 @@ private fun SettingsTab(
                     style = MaterialTheme.typography.bodySmall,
                     color = MinimalPalette.InkSecondary
                 )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = stringResource(R.string.settings_ai_provider_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MinimalPalette.InkSecondary
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AiProvider.entries.forEach { provider ->
+                        val selected = provider == state.settings.aiProvider
+                        val hasSavedKey = !state.settings.apiKeys[provider].isNullOrBlank()
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) MinimalPalette.AccentDark else MinimalPalette.SurfaceMuted,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MinimalPalette.AccentDark else MinimalPalette.Border
+                            ),
+                            modifier = Modifier.clickable {
+                                focusManager.clearFocus()
+                                onSelectAiProvider(provider)
+                            }
+                        ) {
+                            Text(
+                                text = if (hasSavedKey && !selected) "${provider.displayName} •" else provider.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) MinimalPalette.OnAccent else MinimalPalette.InkPrimary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
 
                 OutlinedTextField(
                     value = apiKeyInput,
                     onValueChange = { apiKeyInput = it },
-                    placeholder = { Text(stringResource(R.string.settings_api_key_placeholder)) },
+                    placeholder = {
+                        Text(
+                            stringResource(
+                                R.string.settings_api_key_placeholder_provider,
+                                state.settings.aiProvider.displayName
+                            )
+                        )
+                    },
                     singleLine = true,
                     visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -1401,10 +1956,165 @@ private fun SettingsTab(
                         Text(stringResource(R.string.action_save))
                     }
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = stringResource(R.string.settings_custom_model_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MinimalPalette.InkSecondary
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+
+                val canSaveModel = customModelInput.trim() != state.settings.activeCustomModel()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = customModelInput,
+                        onValueChange = { customModelInput = it },
+                        placeholder = {
+                            Text(
+                                stringResource(
+                                    R.string.settings_custom_model_placeholder,
+                                    state.settings.aiProvider.defaultModel
+                                )
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                focusManager.clearFocus()
+                                if (canSaveModel) onSaveCustomModel(state.settings.aiProvider, customModelInput)
+                            }
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = minimalTextFieldColors(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            focusManager.clearFocus()
+                            onSaveCustomModel(state.settings.aiProvider, customModelInput)
+                        },
+                        enabled = canSaveModel,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MinimalPalette.AccentDark,
+                            contentColor = MinimalPalette.OnAccent,
+                            disabledContainerColor = MinimalPalette.SurfaceMuted,
+                            disabledContentColor = MinimalPalette.InkTertiary
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                        modifier = Modifier.heightIn(min = 52.dp)
+                    ) {
+                        Text(stringResource(R.string.action_save))
+                    }
+                }
             }
         }
 
         item {
+            MinimalCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .toggleable(
+                            value = state.settings.useLocalMlClassifier,
+                            role = Role.Switch,
+                            onValueChange = onToggleLocalMl
+                        )
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.Shield,
+                                contentDescription = null,
+                                tint = MinimalPalette.InkPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.settings_local_ml_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MinimalPalette.InkPrimary
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_local_ml_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MinimalPalette.InkSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = state.settings.useLocalMlClassifier,
+                        onCheckedChange = null,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MinimalPalette.OnAccent,
+                            checkedTrackColor = MinimalPalette.AccentDark,
+                            uncheckedThumbColor = MinimalPalette.Surface,
+                            uncheckedTrackColor = MinimalPalette.BorderStrong,
+                            uncheckedBorderColor = Color.Transparent
+                        )
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                StatusPill(
+                    text = stringResource(
+                        if (state.isLocalMlModelAvailable) {
+                            R.string.settings_local_ml_model_ready
+                        } else {
+                            R.string.settings_local_ml_model_missing
+                        }
+                    ),
+                    background = if (state.isLocalMlModelAvailable) {
+                        MinimalPalette.PositiveBg
+                    } else {
+                        MinimalPalette.NeutralWarnBg
+                    },
+                    foreground = if (state.isLocalMlModelAvailable) {
+                        MinimalPalette.PositiveFg
+                    } else {
+                        MinimalPalette.NeutralWarnFg
+                    },
+                    showDot = true
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                LocalMlDownloadControls(
+                    isModelAvailable = state.isLocalMlModelAvailable,
+                    downloadState = downloadState,
+                    onDownloadAll = onDownloadLocalMl,
+                    onUpdateWeights = onUpdateLocalMlWeights
+                )
+            }
+        }
+
+        item {
+            var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+            val lockedUntilMs = state.settings.limitLockedUntilMs
+            LaunchedEffect(lockedUntilMs) {
+                nowMs = System.currentTimeMillis()
+                while (nowMs < lockedUntilMs) {
+                    kotlinx.coroutines.delay(30_000L)
+                    nowMs = System.currentTimeMillis()
+                }
+            }
+            val remainingLockMs = (lockedUntilMs - nowMs).coerceAtLeast(0L)
+            val isLimitLocked = remainingLockMs > 0L
+
             MinimalCard {
                 Text(
                     text = stringResource(R.string.settings_limit_title),
@@ -1425,15 +2135,27 @@ private fun SettingsTab(
                 ) {
                     LIMIT_OPTIONS.forEach { minutes ->
                         val selected = state.settings.dailyLimitMinutes == minutes
+                        val bgColor = when {
+                            selected && isLimitLocked -> MinimalPalette.AccentDark.copy(alpha = 0.5f)
+                            selected -> MinimalPalette.AccentDark
+                            isLimitLocked -> MinimalPalette.SurfaceSubtle
+                            else -> MinimalPalette.SurfaceMuted
+                        }
+                        val fgColor = when {
+                            selected -> MinimalPalette.OnAccent
+                            isLimitLocked -> MinimalPalette.InkTertiary
+                            else -> MinimalPalette.InkPrimary
+                        }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (selected) MinimalPalette.AccentDark else MinimalPalette.SurfaceMuted,
+                            color = bgColor,
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .selectable(
                                     selected = selected,
+                                    enabled = !isLimitLocked,
                                     role = Role.RadioButton,
                                     onClick = { onSelectLimit(minutes) }
                                 )
@@ -1449,7 +2171,7 @@ private fun SettingsTab(
                                         stringResource(R.string.duration_minutes, minutes)
                                     },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) MinimalPalette.OnAccent else MinimalPalette.InkPrimary,
+                                    color = fgColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1457,7 +2179,39 @@ private fun SettingsTab(
                         }
                     }
                 }
+
+                if (isLimitLocked) {
+                    val remainingSeconds = ((remainingLockMs + 59_999L) / 60_000L) * 60L
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = MinimalPalette.InkSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.settings_limit_locked_until,
+                                formatDuration(remainingSeconds)
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MinimalPalette.InkSecondary
+                        )
+                    }
+                }
             }
+        }
+
+        item {
+            ShortFormLimitCard(
+                currentLimitMinutes = state.settings.shortFormDailyLimitMinutes,
+                lockedUntilMs = state.settings.shortFormLimitLockedUntilMs,
+                onSelectLimit = onSelectShortFormLimit
+            )
         }
 
         item {
@@ -1631,6 +2385,142 @@ private fun SettingsTab(
                         )
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onExportCacheCsv,
+                    enabled = state.cacheCount > 0,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (state.cacheCount > 0) MinimalPalette.BorderStrong else MinimalPalette.Border
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FileDownload,
+                        contentDescription = null,
+                        tint = if (state.cacheCount > 0) MinimalPalette.InkPrimary else MinimalPalette.InkTertiary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.settings_export_csv_btn),
+                        color = if (state.cacheCount > 0) MinimalPalette.InkPrimary else MinimalPalette.InkTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ShortFormLimitCard(
+    currentLimitMinutes: Int,
+    lockedUntilMs: Long,
+    onSelectLimit: (Int) -> Unit
+) {
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(lockedUntilMs) {
+        nowMs = System.currentTimeMillis()
+        while (nowMs < lockedUntilMs) {
+            kotlinx.coroutines.delay(30_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    val remainingLockMs = (lockedUntilMs - nowMs).coerceAtLeast(0L)
+    val isLocked = remainingLockMs > 0L
+
+    MinimalCard {
+        Text(
+            text = stringResource(R.string.settings_short_form_limit_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = MinimalPalette.InkPrimary
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.settings_short_form_limit_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MinimalPalette.InkSecondary
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            AppSettings.SHORT_FORM_LIMIT_OPTIONS.forEach { minutes ->
+                val selected = currentLimitMinutes == minutes
+                val bgColor = when {
+                    selected && isLocked -> MinimalPalette.AccentDark.copy(alpha = 0.5f)
+                    selected -> MinimalPalette.AccentDark
+                    isLocked -> MinimalPalette.SurfaceSubtle
+                    else -> MinimalPalette.SurfaceMuted
+                }
+                val fgColor = when {
+                    selected -> MinimalPalette.OnAccent
+                    isLocked -> MinimalPalette.InkTertiary
+                    else -> MinimalPalette.InkPrimary
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = bgColor,
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .selectable(
+                            selected = selected,
+                            enabled = !isLocked,
+                            role = Role.RadioButton,
+                            onClick = { onSelectLimit(minutes) }
+                        )
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = if (minutes == 0) {
+                                stringResource(R.string.short_form_zero_min)
+                            } else {
+                                stringResource(R.string.duration_minutes, minutes)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = fgColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isLocked) {
+            val remainingSeconds = ((remainingLockMs + 59_999L) / 60_000L) * 60L
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = MinimalPalette.InkSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = stringResource(
+                        R.string.settings_short_form_limit_locked_until,
+                        formatDuration(remainingSeconds)
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MinimalPalette.InkSecondary
+                )
             }
         }
     }

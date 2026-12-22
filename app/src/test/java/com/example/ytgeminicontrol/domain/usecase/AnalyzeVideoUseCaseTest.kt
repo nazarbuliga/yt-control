@@ -10,12 +10,16 @@ import com.example.ytgeminicontrol.data.local.AppDao
 import com.example.ytgeminicontrol.data.local.ChannelRuleEntity
 import com.example.ytgeminicontrol.data.local.DataStorePreferences
 import com.example.ytgeminicontrol.data.local.VideoCacheEntity
+import com.example.ytgeminicontrol.domain.model.AiProvider
 import com.example.ytgeminicontrol.domain.model.AppSettings
 import com.example.ytgeminicontrol.domain.model.ClassificationSource
 import com.example.ytgeminicontrol.domain.model.ContentCategory
 import com.example.ytgeminicontrol.domain.model.RuleType
 import com.example.ytgeminicontrol.domain.model.VideoInfo
 import com.example.ytgeminicontrol.domain.parser.ActionParser
+import com.example.ytgeminicontrol.ml.LocalMlDecision
+import com.example.ytgeminicontrol.ml.LocalMlResult
+import com.example.ytgeminicontrol.ml.LocalVideoClassifier
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -24,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,6 +45,7 @@ class AnalyzeVideoUseCaseTest {
     private lateinit var appDao: AppDao
     private lateinit var preferences: DataStorePreferences
     private lateinit var geminiApiService: GeminiApiService
+    private lateinit var localVideoClassifier: LocalVideoClassifier
     private lateinit var useCase: AnalyzeVideoUseCase
 
     @Before
@@ -49,8 +55,10 @@ class AnalyzeVideoUseCaseTest {
         coEvery { appDao.getCachedClassification(any()) } returns null
         preferences = mockk()
         geminiApiService = mockk()
+        localVideoClassifier = mockk(relaxed = true)
+        coEvery { localVideoClassifier.classify(any()) } returns null
         val parser = ActionParser(Json { ignoreUnknownKeys = true; isLenient = true })
-        useCase = AnalyzeVideoUseCase(appDao, preferences, geminiApiService, parser)
+        useCase = AnalyzeVideoUseCase(appDao, preferences, geminiApiService, parser, localVideoClassifier, OkHttpClient())
     }
 
     @Test
@@ -369,6 +377,203 @@ class AnalyzeVideoUseCaseTest {
             nowMs = 3_000L
         )
         assertTrue(requestSlot.captured.systemInstruction!!.parts.first().text.contains("strictly in Russian"))
+    }
+
+    @Test
+    fun `does not call local ml classifier when disabled`() = runTest {
+        val video = VideoInfo(title = "Algorithms Lecture", channel = "MIT OCW", isShorts = false)
+        coEvery {
+            geminiApiService.generateContent(any(), eq("test-key"), any())
+        } returns successResponse("""{"allow":true,"category":"EDUCATION","reason":"Лекція"}""")
+
+        val result = useCase(
+            video = video,
+            settingsOverride = AppSettings(apiKey = "test-key", useLocalMlClassifier = false),
+            nowMs = 1_000L
+        )
+
+        assertEquals(ClassificationSource.GEMINI_API, result.source)
+        coVerify(exactly = 0) { localVideoClassifier.classify(any()) }
+        coVerify(exactly = 1) { geminiApiService.generateContent(any(), any(), any()) }
+    }
+
+    @Test
+    fun `allows video via local ml when confident without calling gemini api`() = runTest {
+        val video = VideoInfo(title = "Linear Algebra Deep Dive", channel = "3Blue1Brown", isShorts = false)
+        coEvery { localVideoClassifier.classify(video) } returns LocalMlResult(
+            probability = 0.92f,
+            decision = LocalMlDecision.ALLOW
+        )
+
+        val result = useCase(
+            video = video,
+            settingsOverride = AppSettings(
+                apiKey = "test-key",
+                languageTag = "uk",
+                useLocalMlClassifier = true
+            ),
+            nowMs = 1_000L
+        )
+
+        assertTrue(result.allow)
+        assertEquals(ContentCategory.EDUCATION, result.category)
+        assertEquals(ClassificationSource.LOCAL_ML, result.source)
+        assertEquals("Локальний ML (92%)", result.reason)
+        coVerify(exactly = 1) { localVideoClassifier.classify(video) }
+        coVerify(exactly = 0) { geminiApiService.generateContent(any(), any(), any()) }
+        coVerify(exactly = 0) { appDao.upsertCachedClassification(any()) }
+    }
+
+    @Test
+    fun `blocks video via local ml when confident without calling gemini api`() = runTest {
+        val video = VideoInfo(title = "Prank compilation 2026", channel = "FunnyClips", isShorts = false)
+        coEvery { localVideoClassifier.classify(video) } returns LocalMlResult(
+            probability = 0.12f,
+            decision = LocalMlDecision.BLOCK
+        )
+
+        val result = useCase(
+            video = video,
+            settingsOverride = AppSettings(
+                apiKey = "",
+                languageTag = "en",
+                useLocalMlClassifier = true
+            ),
+            nowMs = 1_000L
+        )
+
+        assertFalse(result.allow)
+        assertEquals(ContentCategory.ENTERTAINMENT, result.category)
+        assertEquals(ClassificationSource.LOCAL_ML, result.source)
+        assertEquals("Local ML (12%)", result.reason)
+        coVerify(exactly = 1) { localVideoClassifier.classify(video) }
+        coVerify(exactly = 0) { geminiApiService.generateContent(any(), any(), any()) }
+        coVerify(exactly = 0) { appDao.upsertCachedClassification(any()) }
+    }
+
+    @Test
+    fun `falls back to gemini api when local ml returns uncertain`() = runTest {
+        val video = VideoInfo(title = "Documentary Trailer", channel = "Cinema", isShorts = false)
+        coEvery { localVideoClassifier.classify(video) } returns LocalMlResult(
+            probability = 0.55f,
+            decision = LocalMlDecision.UNCERTAIN
+        )
+        coEvery {
+            geminiApiService.generateContent(any(), eq("test-key"), any())
+        } returns successResponse("""{"allow":true,"category":"EDUCATION","reason":"Документальне відео"}""")
+
+        val result = useCase(
+            video = video,
+            settingsOverride = AppSettings(apiKey = "test-key", useLocalMlClassifier = true),
+            nowMs = 1_000L
+        )
+
+        assertTrue(result.allow)
+        assertEquals(ClassificationSource.GEMINI_API, result.source)
+        coVerify(exactly = 1) { localVideoClassifier.classify(video) }
+        coVerify(exactly = 1) { geminiApiService.generateContent(any(), any(), any()) }
+    }
+
+    @Test
+    fun `falls back to gemini api when local ml returns null`() = runTest {
+        val video = VideoInfo(title = "Rust Tutorial", channel = "DevChannel", isShorts = false)
+        coEvery { localVideoClassifier.classify(video) } returns null
+        coEvery {
+            geminiApiService.generateContent(any(), eq("test-key"), any())
+        } returns successResponse("""{"allow":true,"category":"EDUCATION","reason":"Навчання Rust"}""")
+
+        val result = useCase(
+            video = video,
+            settingsOverride = AppSettings(apiKey = "test-key", useLocalMlClassifier = true),
+            nowMs = 1_000L
+        )
+
+        assertTrue(result.allow)
+        assertEquals(ClassificationSource.GEMINI_API, result.source)
+        coVerify(exactly = 1) { localVideoClassifier.classify(video) }
+        coVerify(exactly = 1) { geminiApiService.generateContent(any(), any(), any()) }
+    }
+
+    @Test
+    fun `routes openai-compatible providers through chat completions endpoint`() = runTest {
+        var capturedUrl = ""
+        var capturedAuth = ""
+        val mockHttpClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                capturedUrl = req.url.toString()
+                capturedAuth = req.header("Authorization").orEmpty()
+                okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """{"choices":[{"message":{"content":"{\"allow\":true,\"category\":\"EDUCATION\",\"reason\":\"Лекція\"}"}}]}"""
+                            .toResponseBody("application/json".toMediaType())
+                    )
+                    .build()
+            }
+            .build()
+        val parser = ActionParser(Json { ignoreUnknownKeys = true; isLenient = true })
+        val customUseCase = AnalyzeVideoUseCase(
+            appDao, preferences, geminiApiService, parser, localVideoClassifier, mockHttpClient
+        )
+
+        val result = customUseCase(
+            video = VideoInfo(title = "Linear Algebra", channel = "MIT", isShorts = false),
+            settingsOverride = AppSettings(
+                aiProvider = AiProvider.GROQ,
+                apiKeys = mapOf(AiProvider.GROQ to "gsk_test_123")
+            ),
+            nowMs = 1_000L
+        )
+
+        assertTrue(result.allow)
+        assertEquals(ContentCategory.EDUCATION, result.category)
+        assertEquals(AiProvider.GROQ.endpointUrl, capturedUrl)
+        assertEquals("Bearer gsk_test_123", capturedAuth)
+    }
+
+    @Test
+    fun `routes anthropic claude provider through messages endpoint`() = runTest {
+        var capturedUrl = ""
+        var capturedKeyHeader = ""
+        val mockHttpClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                capturedUrl = req.url.toString()
+                capturedKeyHeader = req.header("x-api-key").orEmpty()
+                okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """{"content":[{"type":"text","text":"{\"allow\":false,\"category\":\"ENTERTAINMENT\",\"reason\":\"Розваги\"}"}]}"""
+                            .toResponseBody("application/json".toMediaType())
+                    )
+                    .build()
+            }
+            .build()
+        val parser = ActionParser(Json { ignoreUnknownKeys = true; isLenient = true })
+        val customUseCase = AnalyzeVideoUseCase(
+            appDao, preferences, geminiApiService, parser, localVideoClassifier, mockHttpClient
+        )
+
+        val result = customUseCase(
+            video = VideoInfo(title = "Funny Pranks", channel = "PrankTV", isShorts = false),
+            settingsOverride = AppSettings(
+                aiProvider = AiProvider.ANTHROPIC,
+                apiKeys = mapOf(AiProvider.ANTHROPIC to "sk-ant-test")
+            ),
+            nowMs = 1_000L
+        )
+
+        assertFalse(result.allow)
+        assertEquals(ContentCategory.ENTERTAINMENT, result.category)
+        assertEquals(AiProvider.ANTHROPIC.endpointUrl, capturedUrl)
+        assertEquals("sk-ant-test", capturedKeyHeader)
     }
 
     private fun successResponse(jsonText: String) = GeminiResponse(

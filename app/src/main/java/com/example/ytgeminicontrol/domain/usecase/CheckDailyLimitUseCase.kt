@@ -2,6 +2,7 @@ package com.example.ytgeminicontrol.domain.usecase
 
 import com.example.ytgeminicontrol.data.local.AppDao
 import com.example.ytgeminicontrol.domain.model.AppSettings
+import com.example.ytgeminicontrol.domain.model.ClassificationSource
 import com.example.ytgeminicontrol.domain.model.ContentCategory
 import com.example.ytgeminicontrol.domain.model.ContentClassification
 import com.example.ytgeminicontrol.domain.model.WatchStats
@@ -51,6 +52,11 @@ class CheckDailyLimitUseCase @Inject constructor(
             )
         }
 
+        // Fail-open fallback (e.g. HTTP 503/network error when allow=true): never block on transient errors
+        if (classification.source == ClassificationSource.FALLBACK) {
+            return LimitDecision.Allow
+        }
+
         // Education / self-development has no daily time limit
         if (classification.category == ContentCategory.EDUCATION) {
             return LimitDecision.Allow
@@ -74,7 +80,8 @@ class CheckDailyLimitUseCase @Inject constructor(
 
     suspend fun getTodayStats(
         dailyLimitMinutes: Int,
-        date: String = todayDateKey()
+        date: String = todayDateKey(),
+        shortFormDailyLimitMinutes: Int = AppSettings.DEFAULT_SHORT_FORM_DAILY_LIMIT_MINUTES
     ): WatchStats {
         val entity = appDao.getDailyStats(date)
         return WatchStats(
@@ -82,7 +89,9 @@ class CheckDailyLimitUseCase @Inject constructor(
             educationSeconds = entity?.educationSeconds ?: 0L,
             entertainmentSeconds = entity?.entertainmentSeconds ?: 0L,
             blockedCount = entity?.blockedCount ?: 0,
-            dailyLimitMinutes = dailyLimitMinutes
+            dailyLimitMinutes = dailyLimitMinutes,
+            shortFormSeconds = entity?.shortFormSeconds ?: 0L,
+            shortFormDailyLimitMinutes = shortFormDailyLimitMinutes
         )
     }
 
@@ -97,6 +106,18 @@ class CheckDailyLimitUseCase @Inject constructor(
         appDao.addWatchSeconds(
             date = date,
             isEducation = isEducation,
+            deltaSeconds = clampedSeconds
+        )
+    }
+
+    suspend fun recordShortFormDuration(
+        rawDeltaSeconds: Long,
+        date: String = todayDateKey()
+    ) {
+        val clampedSeconds = clampWatchDelta(rawDeltaSeconds)
+        if (clampedSeconds <= 0L) return
+        appDao.addShortFormSeconds(
+            date = date,
             deltaSeconds = clampedSeconds
         )
     }

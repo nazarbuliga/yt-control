@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">FocusTube</string>
-    <string name="app_subtitle">Calm YouTube control with Gemini AI</string>
+    <string name="app_subtitle">Calm AI control for YouTube</string>
     <string name="accessibility_service_label">FocusTube YouTube Guard</string>
-    <string name="accessibility_service_description">Analyzes YouTube video titles and channels with Gemini AI to enforce your daily entertainment limit and block Shorts.</string>
+    <string name="accessibility_service_description">Analyzes YouTube video titles and channels with AI to enforce your daily entertainment limit and block Shorts.</string>
     <string name="notification_listener_label">FocusTube Media Metadata</string>
 
     <string name="tab_overview">Overview</string>
@@ -27,12 +27,13 @@
     <!-- Overlay -->
     <string name="overlay_title">Access temporarily restricted</string>
     <string name="overlay_dismiss">Got it</string>
+    <string name="overlay_limit_exceeded_msg">Daily YouTube limit (%1$d min) has been reached. Take a break until tomorrow.</string>
 
     <!-- Service status & onboarding -->
     <string name="service_active_title">Guard service is active</string>
     <string name="service_inactive_title">System permission required</string>
     <string name="service_desc_disabled">Enable FocusTube in system Accessibility settings.</string>
-    <string name="service_desc_no_key">Guard is active. Add a Gemini API key to analyze new videos.</string>
+    <string name="service_desc_no_key">Guard is active. Add an AI API key to analyze new videos.</string>
     <string name="service_desc_ready">YouTube is automatically monitored with instant local checks.</string>
     <string name="service_btn_add_key">Add API key</string>
     <string name="service_btn_open_system_settings">Open system settings</string>
@@ -93,13 +94,24 @@
     <string name="theme_dark">Dark</string>
 
     <!-- Settings tab: API Key -->
-    <string name="settings_api_key_title">Gemini AI key</string>
-    <string name="settings_api_key_desc">Stored encrypted on this device only to analyze new videos.</string>
-    <string name="settings_api_key_placeholder">Paste Gemini API key</string>
+    <string name="settings_api_key_title">AI provider &amp; API key</string>
+    <string name="settings_api_key_desc">Keys are stored encrypted per provider on this device only.</string>
+    <string name="settings_api_key_placeholder">Paste API key</string>
+    <string name="settings_api_key_placeholder_provider">Paste %1$s API key</string>
+    <string name="settings_ai_provider_label">AI provider</string>
+    <string name="settings_custom_model_label">Model (optional)</string>
+    <string name="settings_custom_model_placeholder">Default: %1$s</string>
+
+    <!-- Settings tab: Local ML -->
+    <string name="settings_local_ml_title">Local ML filter (offline)</string>
+    <string name="settings_local_ml_desc">Checks new videos on device before calling AI API. Uncertain results fall back to cloud AI.</string>
+    <string name="settings_local_ml_model_ready">Model loaded</string>
+    <string name="settings_local_ml_model_missing">Model files not found — using cloud AI</string>
 
     <!-- Settings tab: Daily limit -->
     <string name="settings_limit_title">Daily entertainment limit (0 s – 2 h)</string>
     <string name="settings_limit_desc">Educational and self-improvement content stays unlimited.</string>
+    <string name="settings_limit_locked_until">Changes available in %1$s</string>
 
     <!-- Settings tab: PIN -->
     <string name="settings_pin_title">PIN lock (optional)</string>
@@ -115,7 +127,7 @@
 
     <!-- Dialogs -->
     <string name="dialog_clear_key_title">Clear API key?</string>
-    <string name="dialog_clear_key_msg">Without a key, new videos cannot be analyzed with Gemini AI.</string>
+    <string name="dialog_clear_key_msg">Without a key, new videos cannot be analyzed with cloud AI.</string>
     <string name="dialog_clear_cache_title">Clear cached results?</string>
     <string name="dialog_clear_cache_msg">Rewatched videos will need to be classified again.</string>
     <string name="dialog_clear_log_title">Clear check history?</string>
@@ -123,6 +135,8 @@
     <string name="dialog_pin_title">Enter PIN</string>
     <string name="dialog_pin_msg">Confirmation is required to change restrictions.</string>
     <string name="dialog_pin_error">Incorrect PIN</string>
+    <string name="dialog_limit_lock_title">Lock daily limit for 24 hours?</string>
+    <string name="dialog_limit_lock_msg">Are you sure you want to set the limit to %1$s? This setting cannot be changed for 24 hours.</string>
 
     <!-- Duration & formatting -->
     <string name="duration_zero_s">0 s</string>
@@ -134,8 +148,11 @@
     <string name="msg_api_key_cleared">API key cleared</string>
     <string name="msg_api_key_saved">API key saved on device</string>
     <string name="msg_limit_updated">Daily limit updated: %1$d min</string>
+    <string name="msg_limit_locked">Daily limit is locked for 24 hours</string>
     <string name="msg_shorts_enabled">Shorts blocking enabled</string>
     <string name="msg_shorts_disabled">Shorts blocking disabled</string>
+    <string name="msg_local_ml_enabled">Local ML filter enabled</string>
+    <string name="msg_local_ml_disabled">Local ML filter disabled</string>
     <string name="msg_pin_invalid">PIN must be 4 digits</string>
     <string name="msg_pin_enabled">PIN protection enabled</string>
     <string name="msg_pin_disabled">PIN protection disabled</string>
@@ -153,4 +170,60 @@
         <item quantity="one">%1$d checked video</item>
         <item quantity="other">%1$d checked videos</item>
     </plurals>
+    <string name="local_ml_boost_title">Enable instant protection (0.1s)</string>
+    <string name="local_ml_boost_desc">Checks videos directly on your phone: blocks distractions with zero delay, works offline, and saves your AI quota.</string>
+    <string name="msg_model_saved">Model preference saved</string>
+    <string name="local_ml_boost_cta">Enable instant filter (129 MB)</string>
+    <string name="settings_local_ml_download_btn">Download &amp; enable (129 MB)</string>
+    <string name="settings_local_ml_update_weights_btn">Update filter database</string>
+    <string name="local_ml_downloading_progress">Downloading… %1$d%% (%2$.1f / %3$.1f MB)</string>
+    <string name="local_ml_download_error">Download failed: %1$s</string>
+    <string name="local_ml_retry_btn">Retry download</string>
+    <string name="msg_local_ml_downloaded">Instant offline filter downloaded and enabled</string>
+    <string name="msg_local_ml_weights_updated">Filter database updated</string>
+    <string name="moderation_passed">Passed moderation</string>
+    <string name="moderation_failed">Did not pass moderation</string>
+
+    <!-- Soft reminders -->
+    <string name="reminder_channel_name">Limit reminders</string>
+    <string name="reminder_main_limit_title">Daily limit almost reached</string>
+    <string name="reminder_main_limit_body">About %1$d min of entertainment left today.</string>
+    <string name="reminder_short_form_title">Short-form limit almost reached</string>
+    <string name="reminder_short_form_body">About %1$d min of Shorts, Reels, or TikTok left today.</string>
+
+    <!-- Strict Mode PIN overlay -->
+    <string name="strict_mode_pin_title">Strict Mode active</string>
+    <string name="strict_mode_pin_desc">A 24-hour lock is active. Enter your PIN to change FocusTube settings.</string>
+    <string name="strict_mode_pin_hint">4-digit PIN</string>
+    <string name="strict_mode_pin_unlock">Unlock</string>
+    <string name="strict_mode_pin_cancel">Leave settings</string>
+    <string name="strict_mode_pin_error">Incorrect PIN</string>
+
+    <!-- Short-form overlay -->
+    <string name="overlay_short_form_exceeded_msg">Daily short-form limit (%1$d min) has been reached. Take a break until tomorrow.</string>
+    <string name="overlay_short_form_blocked_zero">Short-form videos (Shorts, Reels, TikTok) are completely blocked today.</string>
+
+    <!-- Focus Dashboard -->
+    <string name="focus_dashboard_title">Focus dashboard</string>
+    <string name="focus_dashboard_today">Today</string>
+    <string name="focus_dashboard_regular">Regular videos</string>
+    <string name="focus_dashboard_short_form">Shorts / Reels / TikTok</string>
+    <string name="focus_dashboard_blocks">Blocked today</string>
+    <string name="focus_dashboard_last_7_days">Last 7 days</string>
+
+    <!-- Short-form daily limit -->
+    <string name="settings_short_form_limit_title">Short-form daily limit</string>
+    <string name="settings_short_form_limit_desc">Shared limit for YouTube Shorts, Instagram Reels, and TikTok.</string>
+    <string name="settings_short_form_limit_locked_until">Changes available in %1$s</string>
+    <string name="short_form_zero_min">Block all</string>
+    <string name="dialog_short_form_lock_title">Lock short-form limit for 24 hours?</string>
+    <string name="dialog_short_form_lock_msg">Are you sure you want to set the short-form limit to %1$s? This setting cannot be changed for 24 hours.</string>
+    <string name="msg_short_form_limit_updated">Short-form limit updated: %1$d min</string>
+    <string name="msg_short_form_limit_locked">Short-form limit is locked for 24 hours</string>
+
+    <!-- Export cache CSV -->
+    <string name="settings_export_csv_btn">Export cache (CSV)</string>
+    <string name="msg_export_csv_success">Exported %1$d cached videos</string>
+    <string name="msg_export_csv_empty">Cache is empty — nothing to export</string>
+    <string name="msg_export_csv_error">Failed to export CSV file</string>
 </resources>

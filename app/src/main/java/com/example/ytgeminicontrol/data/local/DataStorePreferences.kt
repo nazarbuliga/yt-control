@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.example.ytgeminicontrol.domain.model.AiProvider
 import com.example.ytgeminicontrol.domain.model.AppSettings
 import com.example.ytgeminicontrol.domain.model.AppThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -49,8 +50,18 @@ class DataStorePreferences @Inject constructor(
     val settingsFlow: Flow<AppSettings> = safePreferencesFlow
         .onStart { migrateLegacyApiKeyIfNeeded() }
         .map { prefs ->
+            val provider = AiProvider.fromRaw(prefs[KEY_AI_PROVIDER])
+            val keysMap = AiProvider.entries.associateWith { p ->
+                readApiKey(prefs[providerApiKeyPref(p)])
+            }
+            val modelsMap = AiProvider.entries.associateWith { p ->
+                prefs[providerModelPref(p)].orEmpty().trim()
+            }
             AppSettings(
-                apiKey = readApiKey(prefs[KEY_API_KEY]),
+                apiKey = keysMap[provider].orEmpty(),
+                aiProvider = provider,
+                apiKeys = keysMap,
+                customModels = modelsMap,
                 dailyLimitMinutes = (prefs[KEY_DAILY_LIMIT_MINUTES]
                     ?: AppSettings.DEFAULT_DAILY_LIMIT_MINUTES)
                     .coerceIn(AppSettings.MIN_DAILY_LIMIT_MINUTES, AppSettings.MAX_DAILY_LIMIT_MINUTES),
@@ -59,19 +70,48 @@ class DataStorePreferences @Inject constructor(
                 debounceMs = (prefs[KEY_DEBOUNCE_MS] ?: AppSettings.DEFAULT_DEBOUNCE_MS)
                     .coerceIn(1000L, 2500L),
                 themeMode = AppThemeMode.fromRaw(prefs[KEY_THEME_MODE]),
-                languageTag = prefs[KEY_LANGUAGE_TAG].orEmpty()
+                languageTag = prefs[KEY_LANGUAGE_TAG].orEmpty(),
+                limitLockedUntilMs = prefs[KEY_LIMIT_LOCKED_UNTIL_MS] ?: 0L,
+                useLocalMlClassifier = prefs[KEY_USE_LOCAL_ML] ?: false,
+                shortFormDailyLimitMinutes = (prefs[KEY_SHORT_FORM_DAILY_LIMIT_MINUTES]
+                    ?: AppSettings.DEFAULT_SHORT_FORM_DAILY_LIMIT_MINUTES)
+                    .coerceIn(
+                        AppSettings.MIN_SHORT_FORM_DAILY_LIMIT_MINUTES,
+                        AppSettings.MAX_SHORT_FORM_DAILY_LIMIT_MINUTES
+                    ),
+                shortFormLimitLockedUntilMs = prefs[KEY_SHORT_FORM_LIMIT_LOCKED_UNTIL_MS] ?: 0L
             )
         }
 
     suspend fun getSettingsSnapshot(): AppSettings = settingsFlow.first()
 
-    suspend fun saveApiKey(apiKey: String) {
+    suspend fun saveAiProvider(provider: AiProvider) {
+        dataStore.edit { prefs ->
+            prefs[KEY_AI_PROVIDER] = provider.name
+        }
+    }
+
+    suspend fun saveApiKey(apiKey: String, provider: AiProvider? = null) {
         val trimmed = apiKey.trim()
         dataStore.edit { prefs ->
+            val targetProvider = provider ?: AiProvider.fromRaw(prefs[KEY_AI_PROVIDER])
+            val prefKey = providerApiKeyPref(targetProvider)
             if (trimmed.isEmpty()) {
-                prefs.remove(KEY_API_KEY)
+                prefs.remove(prefKey)
             } else {
-                prefs[KEY_API_KEY] = encryptApiKey(trimmed)
+                prefs[prefKey] = encryptApiKey(trimmed)
+            }
+        }
+    }
+
+    suspend fun saveCustomModel(provider: AiProvider, modelName: String) {
+        val trimmed = modelName.trim()
+        dataStore.edit { prefs ->
+            val prefKey = providerModelPref(provider)
+            if (trimmed.isEmpty()) {
+                prefs.remove(prefKey)
+            } else {
+                prefs[prefKey] = trimmed
             }
         }
     }
@@ -86,9 +126,78 @@ class DataStorePreferences @Inject constructor(
         }
     }
 
+    /**
+     * Saves the daily limit and locks any further changes for 24 hours.
+     * Returns `true` if updated, or `false` if the setting is currently locked.
+     */
+    suspend fun saveDailyLimitWithLock(
+        minutes: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val clamped = minutes.coerceIn(
+            AppSettings.MIN_DAILY_LIMIT_MINUTES,
+            AppSettings.MAX_DAILY_LIMIT_MINUTES
+        )
+        var updated = false
+        dataStore.edit { prefs ->
+            val currentLockUntil = prefs[KEY_LIMIT_LOCKED_UNTIL_MS] ?: 0L
+            if (nowMs < currentLockUntil) {
+                return@edit
+            }
+            prefs[KEY_DAILY_LIMIT_MINUTES] = clamped
+            prefs[KEY_LIMIT_LOCKED_UNTIL_MS] = nowMs + AppSettings.LIMIT_LOCK_DURATION_MS
+            updated = true
+        }
+        return updated
+    }
+
+    /**
+     * Saves the short-form daily limit (0..60) and locks further changes for 24 hours.
+     * Returns `true` if updated, or `false` if the setting is currently locked.
+     */
+    suspend fun saveShortFormLimitWithLock(
+        minutes: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val clamped = minutes.coerceIn(
+            AppSettings.MIN_SHORT_FORM_DAILY_LIMIT_MINUTES,
+            AppSettings.MAX_SHORT_FORM_DAILY_LIMIT_MINUTES
+        )
+        var updated = false
+        dataStore.edit { prefs ->
+            val currentLockUntil = prefs[KEY_SHORT_FORM_LIMIT_LOCKED_UNTIL_MS] ?: 0L
+            if (nowMs < currentLockUntil) {
+                return@edit
+            }
+            prefs[KEY_SHORT_FORM_DAILY_LIMIT_MINUTES] = clamped
+            prefs[KEY_SHORT_FORM_LIMIT_LOCKED_UNTIL_MS] = nowMs + AppSettings.LIMIT_LOCK_DURATION_MS
+            updated = true
+        }
+        return updated
+    }
+
+    suspend fun shouldSendReminder(isShortForm: Boolean, date: String): Boolean {
+        val prefs = safePreferencesFlow.first()
+        val key = if (isShortForm) KEY_LAST_SHORT_FORM_REMINDER_DATE else KEY_LAST_MAIN_REMINDER_DATE
+        return prefs[key] != date
+    }
+
+    suspend fun markReminderSent(isShortForm: Boolean, date: String) {
+        val key = if (isShortForm) KEY_LAST_SHORT_FORM_REMINDER_DATE else KEY_LAST_MAIN_REMINDER_DATE
+        dataStore.edit { prefs ->
+            prefs[key] = date
+        }
+    }
+
     suspend fun setBlockShorts(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_BLOCK_SHORTS] = enabled
+        }
+    }
+
+    suspend fun setUseLocalMlClassifier(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_USE_LOCAL_ML] = enabled
         }
     }
 
@@ -246,12 +355,26 @@ class DataStorePreferences @Inject constructor(
         const val ENCRYPTED_PREFIX = "enc:v1:"
 
         val KEY_API_KEY = stringPreferencesKey("gemini_api_key")
+        val KEY_AI_PROVIDER = stringPreferencesKey("ai_provider")
         val KEY_DAILY_LIMIT_MINUTES = intPreferencesKey("daily_limit_minutes")
+
+        fun providerApiKeyPref(provider: AiProvider): Preferences.Key<String> =
+            if (provider == AiProvider.GEMINI) KEY_API_KEY
+            else stringPreferencesKey("api_key_${provider.name.lowercase(Locale.ROOT)}")
+
+        fun providerModelPref(provider: AiProvider): Preferences.Key<String> =
+            stringPreferencesKey("model_${provider.name.lowercase(Locale.ROOT)}")
         val KEY_BLOCK_SHORTS = booleanPreferencesKey("block_shorts")
         val KEY_PIN_HASH = stringPreferencesKey("pin_hash")
         val KEY_PIN_SALT = stringPreferencesKey("pin_salt")
         val KEY_DEBOUNCE_MS = longPreferencesKey("debounce_ms")
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         val KEY_LANGUAGE_TAG = stringPreferencesKey("language_tag")
+        val KEY_LIMIT_LOCKED_UNTIL_MS = longPreferencesKey("limit_locked_until_ms")
+        val KEY_USE_LOCAL_ML = booleanPreferencesKey("use_local_ml_classifier")
+        val KEY_SHORT_FORM_DAILY_LIMIT_MINUTES = intPreferencesKey("short_form_daily_limit_minutes")
+        val KEY_SHORT_FORM_LIMIT_LOCKED_UNTIL_MS = longPreferencesKey("short_form_limit_locked_until_ms")
+        val KEY_LAST_MAIN_REMINDER_DATE = stringPreferencesKey("last_main_reminder_date")
+        val KEY_LAST_SHORT_FORM_REMINDER_DATE = stringPreferencesKey("last_short_form_reminder_date")
     }
 }
