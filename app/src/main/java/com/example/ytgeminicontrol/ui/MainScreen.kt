@@ -1,5 +1,6 @@
 package com.example.ytgeminicontrol.ui
 
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -71,7 +73,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -86,6 +90,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ytgeminicontrol.R
+import com.example.ytgeminicontrol.domain.model.AppLanguage
+import com.example.ytgeminicontrol.domain.model.AppThemeMode
 import com.example.ytgeminicontrol.domain.model.ChannelRule
 import com.example.ytgeminicontrol.domain.model.ContentCategory
 import com.example.ytgeminicontrol.domain.model.RuleType
@@ -96,8 +102,9 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
-private val LIMIT_OPTIONS = listOf(60, 75, 90, 105, 120)
+private val LIMIT_OPTIONS = listOf(0, 60, 75, 90, 105, 120)
 private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 private enum class MainTab(val titleRes: Int) {
@@ -116,21 +123,40 @@ private data class ConfirmationDialogData(
 @Composable
 fun MainScreen(
     viewModel: MainViewModel,
-    onOpenAccessibilitySettings: () -> Unit
+    onOpenAccessibilitySettings: () -> Unit,
+    onOpenAppDetailsSettings: () -> Unit = {},
+    onOpenOverlaySettings: () -> Unit = {},
+    onOpenNotificationListenerSettings: () -> Unit = {},
+    onSelectLanguage: (String) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var pendingProtectedAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pinError by remember { mutableStateOf<String?>(null) }
     var confirmationDialog by remember { mutableStateOf<ConfirmationDialogData?>(null) }
 
+    val clearKeyTitle = stringResource(R.string.dialog_clear_key_title)
+    val clearKeyMsg = stringResource(R.string.dialog_clear_key_msg)
+    val clearCacheTitle = stringResource(R.string.dialog_clear_cache_title)
+    val clearCacheMsg = stringResource(R.string.dialog_clear_cache_msg)
+    val clearLogTitle = stringResource(R.string.dialog_clear_log_title)
+    val clearLogMsg = stringResource(R.string.dialog_clear_log_msg)
+    val clearLabel = stringResource(R.string.action_clear)
+    val wrongPinError = stringResource(R.string.dialog_pin_error)
+
     LaunchedEffect(Unit) {
-        viewModel.events.collect { message ->
+        viewModel.events.collect { uiMessage ->
+            val resolved = if (uiMessage.args.isEmpty()) {
+                context.getString(uiMessage.resId)
+            } else {
+                context.getString(uiMessage.resId, *uiMessage.args.toTypedArray())
+            }
             snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(message)
+            snackbarHostState.showSnackbar(resolved)
         }
     }
 
@@ -168,6 +194,9 @@ fun MainScreen(
                 MainTab.OVERVIEW -> OverviewTab(
                     state = state,
                     onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                    onOpenAppDetailsSettings = onOpenAppDetailsSettings,
+                    onOpenOverlaySettings = onOpenOverlaySettings,
+                    onOpenNotificationListenerSettings = onOpenNotificationListenerSettings,
                     onNavigateToSettings = { selectedTabIndex = MainTab.SETTINGS.ordinal },
                     onQuickWhitelist = { channel ->
                         runProtected { viewModel.addChannelRule(channel, RuleType.WHITELIST) }
@@ -209,6 +238,9 @@ fun MainScreen(
 
                 MainTab.SETTINGS -> SettingsTab(
                     state = state,
+                    onRequirePin = ::runProtected,
+                    onSelectLanguage = onSelectLanguage,
+                    onSelectThemeMode = { viewModel.updateThemeMode(it) },
                     onSaveApiKey = { newKey ->
                         if (state.settings.hasApiKey && newKey.trim() != state.settings.apiKey) {
                             runProtected { viewModel.saveApiKey(newKey) }
@@ -218,9 +250,9 @@ fun MainScreen(
                     },
                     onRequestClearApiKey = { onCleared ->
                         confirmationDialog = ConfirmationDialogData(
-                            title = "Очистити API-ключ?",
-                            message = "Без ключа нові відео не зможуть аналізуватися через Gemini AI.",
-                            confirmLabel = "Очистити",
+                            title = clearKeyTitle,
+                            message = clearKeyMsg,
+                            confirmLabel = clearLabel,
                             onConfirm = {
                                 runProtected {
                                     viewModel.saveApiKey("")
@@ -240,17 +272,17 @@ fun MainScreen(
                     onClearPin = { runProtected { viewModel.clearPin() } },
                     onRequestClearCache = {
                         confirmationDialog = ConfirmationDialogData(
-                            title = "Очистити збережені результати?",
-                            message = "Повторно переглянуті відео доведеться класифікувати заново.",
-                            confirmLabel = "Очистити",
+                            title = clearCacheTitle,
+                            message = clearCacheMsg,
+                            confirmLabel = clearLabel,
                             onConfirm = { viewModel.clearCache() }
                         )
                     },
                     onRequestClearLog = {
                         confirmationDialog = ConfirmationDialogData(
-                            title = "Очистити історію перевірок?",
-                            message = "Усі записи з журналу останніх перевірок будуть видалені.",
-                            confirmLabel = "Очистити",
+                            title = clearLogTitle,
+                            message = clearLogMsg,
+                            confirmLabel = clearLabel,
                             onConfirm = {
                                 runProtected { viewModel.clearWatchLog() }
                             }
@@ -289,7 +321,7 @@ fun MainScreen(
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MinimalPalette.AccentDark,
-                        contentColor = Color.White
+                        contentColor = MinimalPalette.OnAccent
                     )
                 ) {
                     Text(dialog.confirmLabel)
@@ -322,7 +354,7 @@ fun MainScreen(
                         pinError = null
                         action?.invoke()
                     } else {
-                        pinError = "Невірний PIN-код"
+                        pinError = wrongPinError
                     }
                 }
             }
@@ -419,6 +451,9 @@ private fun MinimalSegmentedTabs(
 private fun OverviewTab(
     state: MainUiState,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenAppDetailsSettings: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
+    onOpenNotificationListenerSettings: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onQuickWhitelist: (String) -> Unit,
     onQuickBlacklist: (String) -> Unit
@@ -431,7 +466,12 @@ private fun OverviewTab(
             ServiceStatusCard(
                 isEnabled = state.isServiceEnabled,
                 hasApiKey = state.settings.hasApiKey,
+                isOverlayGranted = state.isOverlayPermissionGranted,
+                isNotificationListenerGranted = state.isNotificationListenerGranted,
                 onOpenSettings = onOpenAccessibilitySettings,
+                onOpenAppDetailsSettings = onOpenAppDetailsSettings,
+                onOpenOverlaySettings = onOpenOverlaySettings,
+                onOpenNotificationListenerSettings = onOpenNotificationListenerSettings,
                 onNavigateToApiKey = onNavigateToSettings
             )
         }
@@ -449,12 +489,12 @@ private fun OverviewTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Останні перевірки",
+                    text = stringResource(R.string.recent_checks_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MinimalPalette.InkPrimary
                 )
                 Text(
-                    text = formatLogCount(state.recentLogs.size),
+                    text = pluralStringResource(R.plurals.log_count, state.recentLogs.size, state.recentLogs.size),
                     style = MaterialTheme.typography.bodySmall,
                     color = MinimalPalette.InkTertiary
                 )
@@ -465,7 +505,7 @@ private fun OverviewTab(
             item {
                 MinimalCard {
                     Text(
-                        text = "Завантаження даних...",
+                        text = stringResource(R.string.loading_data),
                         style = MaterialTheme.typography.bodySmall,
                         color = MinimalPalette.InkSecondary,
                         textAlign = TextAlign.Center,
@@ -485,14 +525,14 @@ private fun OverviewTab(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "Історія поки порожня",
+                            text = stringResource(R.string.history_empty_title),
                             style = MaterialTheme.typography.titleSmall,
                             color = MinimalPalette.InkPrimary,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Відкрийте відео в YouTube після активації захисту — тут з'явиться історія перевірок.",
+                            text = stringResource(R.string.history_empty_body),
                             style = MaterialTheme.typography.bodySmall,
                             color = MinimalPalette.InkSecondary,
                             textAlign = TextAlign.Center
@@ -516,7 +556,12 @@ private fun OverviewTab(
 private fun ServiceStatusCard(
     isEnabled: Boolean,
     hasApiKey: Boolean,
+    isOverlayGranted: Boolean,
+    isNotificationListenerGranted: Boolean,
     onOpenSettings: () -> Unit,
+    onOpenAppDetailsSettings: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
+    onOpenNotificationListenerSettings: () -> Unit,
     onNavigateToApiKey: () -> Unit
 ) {
     MinimalCard {
@@ -541,17 +586,21 @@ private fun ServiceStatusCard(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isEnabled) "Служба контролю активна" else "Потрібен дозвіл системи",
+                    text = stringResource(
+                        if (isEnabled) R.string.service_active_title else R.string.service_inactive_title
+                    ),
                     style = MaterialTheme.typography.titleMedium,
                     color = MinimalPalette.InkPrimary
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = when {
-                        !isEnabled -> "Увімкніть FocusTube у системних налаштуваннях спеціальних можливостей."
-                        !hasApiKey -> "Захист активний, але для розумної перевірки відео додайте ключ Gemini."
-                        else -> "YouTube автоматично контролюється з миттєвою локальною перевіркою."
-                    },
+                    text = stringResource(
+                        when {
+                            !isEnabled -> R.string.service_desc_disabled
+                            !hasApiKey -> R.string.service_desc_no_key
+                            else -> R.string.service_desc_ready
+                        }
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MinimalPalette.InkSecondary
                 )
@@ -569,7 +618,7 @@ private fun ServiceStatusCard(
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MinimalPalette.AccentDark,
-                    contentColor = Color.White
+                    contentColor = MinimalPalette.OnAccent
                 ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
             ) {
@@ -580,7 +629,7 @@ private fun ServiceStatusCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Додати API-ключ",
+                    text = stringResource(R.string.service_btn_add_key),
                     style = MaterialTheme.typography.titleSmall
                 )
             }
@@ -590,7 +639,7 @@ private fun ServiceStatusCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Відкрити системні налаштування",
+                    text = stringResource(R.string.service_btn_open_system_settings),
                     style = MaterialTheme.typography.labelMedium,
                     color = MinimalPalette.InkSecondary
                 )
@@ -604,12 +653,14 @@ private fun ServiceStatusCard(
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isEnabled) MinimalPalette.SurfaceMuted else MinimalPalette.AccentDark,
-                    contentColor = if (isEnabled) MinimalPalette.InkPrimary else Color.White
+                    contentColor = if (isEnabled) MinimalPalette.InkPrimary else MinimalPalette.OnAccent
                 ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
             ) {
                 Text(
-                    text = if (isEnabled) "Системні налаштування" else "Увімкнути захист",
+                    text = stringResource(
+                        if (isEnabled) R.string.service_btn_system_settings else R.string.service_btn_enable_guard
+                    ),
                     style = MaterialTheme.typography.titleSmall
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -619,6 +670,143 @@ private fun ServiceStatusCard(
                     modifier = Modifier.size(16.dp)
                 )
             }
+            if (!isEnabled) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MinimalPalette.SurfaceSubtle,
+                    border = BorderStroke(1.dp, MinimalPalette.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = stringResource(R.string.restricted_settings_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MinimalPalette.InkPrimary
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.restricted_settings_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MinimalPalette.InkSecondary
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onOpenAppDetailsSettings,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MinimalPalette.BorderStrong)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.restricted_settings_btn),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MinimalPalette.InkPrimary
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                contentDescription = null,
+                                tint = MinimalPalette.InkPrimary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isEnabled && !isOverlayGranted) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MinimalPalette.SurfaceSubtle,
+                border = BorderStroke(1.dp, MinimalPalette.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = stringResource(R.string.overlay_permission_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MinimalPalette.InkPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.overlay_permission_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MinimalPalette.InkSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenOverlaySettings,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MinimalPalette.BorderStrong)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.overlay_permission_btn),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MinimalPalette.InkPrimary
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                            contentDescription = null,
+                            tint = MinimalPalette.InkPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isEnabled && !isNotificationListenerGranted) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MinimalPalette.SurfaceSubtle,
+                border = BorderStroke(1.dp, MinimalPalette.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = stringResource(R.string.notification_permission_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MinimalPalette.InkPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.notification_permission_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MinimalPalette.InkSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenNotificationListenerSettings,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MinimalPalette.BorderStrong)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.notification_permission_btn),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MinimalPalette.InkPrimary
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                            contentDescription = null,
+                            tint = MinimalPalette.InkPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -626,6 +814,12 @@ private fun ServiceStatusCard(
 @Composable
 private fun DailyLimitCard(stats: WatchStats) {
     val progressPercent = (stats.progressFraction * 100).toInt()
+    val progressCd = stringResource(R.string.daily_limit_progress_cd, progressPercent)
+    val limitLabel = if (stats.dailyLimitMinutes == 0) {
+        stringResource(R.string.duration_zero_s)
+    } else {
+        stringResource(R.string.duration_minutes, stats.dailyLimitMinutes)
+    }
 
     MinimalCard {
         Row(
@@ -634,7 +828,7 @@ private fun DailyLimitCard(stats: WatchStats) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Денний ліміт розваг",
+                text = stringResource(R.string.daily_limit_card_title),
                 style = MaterialTheme.typography.titleMedium,
                 color = MinimalPalette.InkPrimary,
                 modifier = Modifier.weight(1f),
@@ -642,7 +836,7 @@ private fun DailyLimitCard(stats: WatchStats) {
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${formatDuration(stats.entertainmentSeconds)} / ${stats.dailyLimitMinutes} хв",
+                text = "${formatDuration(stats.entertainmentSeconds)} / $limitLabel",
                 style = MaterialTheme.typography.titleSmall,
                 color = if (stats.isLimitExceeded) MinimalPalette.NegativeFg else MinimalPalette.InkSecondary
             )
@@ -657,7 +851,7 @@ private fun DailyLimitCard(stats: WatchStats) {
                 .height(8.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .semantics {
-                    contentDescription = "Використано $progressPercent відсотків денного ліміту розваг"
+                    contentDescription = progressCd
                 },
             color = if (stats.isLimitExceeded) MinimalPalette.NegativeFg else MinimalPalette.AccentDark,
             trackColor = MinimalPalette.SurfaceMuted,
@@ -668,9 +862,12 @@ private fun DailyLimitCard(stats: WatchStats) {
 
         Text(
             text = if (stats.isLimitExceeded) {
-                "Ліміт на сьогодні вичерпано. Освітні відео залишаються доступними."
+                stringResource(R.string.daily_limit_exceeded)
             } else {
-                "Залишилось ${formatDuration(stats.remainingEntertainmentSeconds)} розважального контенту"
+                stringResource(
+                    R.string.daily_limit_remaining,
+                    formatDuration(stats.remainingEntertainmentSeconds)
+                )
             },
             style = MaterialTheme.typography.bodySmall,
             color = MinimalPalette.InkSecondary
@@ -685,17 +882,17 @@ private fun DailyLimitCard(stats: WatchStats) {
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             StatTile(
-                label = "Навчання",
+                label = stringResource(R.string.stat_education),
                 value = formatDuration(stats.educationSeconds),
                 modifier = Modifier.weight(1f)
             )
             StatTile(
-                label = "Розваги",
+                label = stringResource(R.string.stat_entertainment),
                 value = formatDuration(stats.entertainmentSeconds),
                 modifier = Modifier.weight(1f)
             )
             StatTile(
-                label = "Блокувань",
+                label = stringResource(R.string.stat_blocked),
                 value = stats.blockedCount.toString(),
                 modifier = Modifier.weight(1f)
             )
@@ -746,10 +943,26 @@ private fun WatchLogCard(
     onBlacklist: (String) -> Unit
 ) {
     val (badgeLabel, badgeBg, badgeFg) = when {
-        !item.allowed -> Triple("Заблоковано", MinimalPalette.NegativeBg, MinimalPalette.NegativeFg)
-        item.category == ContentCategory.EDUCATION -> Triple("Освіта", MinimalPalette.PositiveBg, MinimalPalette.PositiveFg)
-        item.category == ContentCategory.SHORTS -> Triple("Shorts", MinimalPalette.NeutralWarnBg, MinimalPalette.NeutralWarnFg)
-        else -> Triple("Розваги", MinimalPalette.SurfaceMuted, MinimalPalette.InkSecondary)
+        !item.allowed -> Triple(
+            stringResource(R.string.badge_blocked),
+            MinimalPalette.NegativeBg,
+            MinimalPalette.NegativeFg
+        )
+        item.category == ContentCategory.EDUCATION -> Triple(
+            stringResource(R.string.badge_education),
+            MinimalPalette.PositiveBg,
+            MinimalPalette.PositiveFg
+        )
+        item.category == ContentCategory.SHORTS -> Triple(
+            stringResource(R.string.badge_shorts),
+            MinimalPalette.NeutralWarnBg,
+            MinimalPalette.NeutralWarnFg
+        )
+        else -> Triple(
+            stringResource(R.string.badge_entertainment),
+            MinimalPalette.SurfaceMuted,
+            MinimalPalette.InkSecondary
+        )
     }
 
     val formattedTime = remember(item.timestampMs) { formatTime(item.timestampMs) }
@@ -808,12 +1021,12 @@ private fun WatchLogCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SmallActionChip(
-                    label = "У білий список",
+                    label = stringResource(R.string.chip_whitelist),
                     icon = Icons.Outlined.CheckCircle,
                     onClick = { onWhitelist(item.channel) }
                 )
                 SmallActionChip(
-                    label = "У чорний список",
+                    label = stringResource(R.string.chip_blacklist),
                     icon = Icons.Outlined.Block,
                     onClick = { onBlacklist(item.channel) }
                 )
@@ -855,13 +1068,13 @@ private fun RulesTab(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Блокувати YouTube Shorts",
+                            text = stringResource(R.string.rules_shorts_title),
                             style = MaterialTheme.typography.titleMedium,
                             color = MinimalPalette.InkPrimary
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Миттєво закривати короткі відео без звернень до інтернету.",
+                            text = stringResource(R.string.rules_shorts_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MinimalPalette.InkSecondary
                         )
@@ -871,9 +1084,9 @@ private fun RulesTab(
                         checked = blockShorts,
                         onCheckedChange = null,
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
+                            checkedThumbColor = MinimalPalette.OnAccent,
                             checkedTrackColor = MinimalPalette.AccentDark,
-                            uncheckedThumbColor = Color.White,
+                            uncheckedThumbColor = MinimalPalette.Surface,
                             uncheckedTrackColor = MinimalPalette.BorderStrong,
                             uncheckedBorderColor = Color.Transparent
                         )
@@ -885,13 +1098,13 @@ private fun RulesTab(
         item {
             MinimalCard {
                 Text(
-                    text = "Правила для каналів",
+                    text = stringResource(R.string.rules_channels_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MinimalPalette.InkPrimary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Додані канали перевіряються миттєво на пристрої без ліміту запитів.",
+                    text = stringResource(R.string.rules_channels_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MinimalPalette.InkSecondary
                 )
@@ -900,7 +1113,7 @@ private fun RulesTab(
                 OutlinedTextField(
                     value = channelInput,
                     onValueChange = { channelInput = it },
-                    placeholder = { Text("Назва каналу або @handle") },
+                    placeholder = { Text(stringResource(R.string.rules_channel_placeholder)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
@@ -932,7 +1145,7 @@ private fun RulesTab(
                         )
                     ) {
                         Text(
-                            text = "Білий список",
+                            text = stringResource(R.string.rules_btn_whitelist),
                             color = if (hasInput) MinimalPalette.InkPrimary else MinimalPalette.InkTertiary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -951,14 +1164,14 @@ private fun RulesTab(
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MinimalPalette.AccentDark,
-                            contentColor = Color.White,
+                            contentColor = MinimalPalette.OnAccent,
                             disabledContainerColor = MinimalPalette.SurfaceMuted,
                             disabledContentColor = MinimalPalette.InkTertiary
                         ),
                         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
                     ) {
                         Text(
-                            text = "Чорний список",
+                            text = stringResource(R.string.rules_btn_blacklist),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -971,7 +1184,7 @@ private fun RulesTab(
             item {
                 MinimalCard {
                     Text(
-                        text = "Немає збережених правил каналів.",
+                        text = stringResource(R.string.rules_empty),
                         style = MaterialTheme.typography.bodySmall,
                         color = MinimalPalette.InkSecondary,
                         textAlign = TextAlign.Center,
@@ -1000,7 +1213,9 @@ private fun RulesTab(
                             Spacer(modifier = Modifier.height(4.dp))
                             val isWhitelist = rule.ruleType == RuleType.WHITELIST
                             StatusPill(
-                                text = if (isWhitelist) "Білий список · Освіта" else "Чорний список · Блок",
+                                text = stringResource(
+                                    if (isWhitelist) R.string.rules_pill_whitelist else R.string.rules_pill_blacklist
+                                ),
                                 background = if (isWhitelist) MinimalPalette.PositiveBg else MinimalPalette.NegativeBg,
                                 foreground = if (isWhitelist) MinimalPalette.PositiveFg else MinimalPalette.NegativeFg
                             )
@@ -1022,6 +1237,9 @@ private fun RulesTab(
 @Composable
 private fun SettingsTab(
     state: MainUiState,
+    onRequirePin: (() -> Unit) -> Unit,
+    onSelectLanguage: (String) -> Unit,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
     onSaveApiKey: (String) -> Unit,
     onRequestClearApiKey: (() -> Unit) -> Unit,
     onSelectLimit: (Int) -> Unit,
@@ -1037,6 +1255,24 @@ private fun SettingsTab(
     var pinInput by rememberSaveable { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
 
+    val activeLanguageTag = remember(state.settings.languageTag) {
+        val fromAppCompat = AppCompatDelegate.getApplicationLocales()
+            .toLanguageTags()
+            .substringBefore(',')
+            .substringBefore('-')
+            .lowercase(Locale.ROOT)
+        val raw = state.settings.languageTag.ifBlank { fromAppCompat }.ifBlank {
+            Locale.getDefault().language.lowercase(Locale.ROOT)
+        }
+        AppLanguage.fromTag(raw)?.tag ?: AppLanguage.EN.tag
+    }
+
+    LaunchedEffect(state.settings.isPinEnabled) {
+        if (state.settings.isPinEnabled) {
+            showApiKey = false
+        }
+    }
+
     val canSaveKey = apiKeyInput.trim().isNotEmpty() && apiKeyInput.trim() != state.settings.apiKey
     val canClearKey = state.settings.hasApiKey || apiKeyInput.isNotEmpty()
 
@@ -1044,6 +1280,15 @@ private fun SettingsTab(
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            AppearanceAndLanguageCard(
+                selectedLanguageTag = activeLanguageTag,
+                selectedThemeMode = state.settings.themeMode,
+                onSelectLanguage = onSelectLanguage,
+                onSelectThemeMode = onSelectThemeMode
+            )
+        }
+
         item {
             MinimalCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1055,14 +1300,14 @@ private fun SettingsTab(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Ключ Gemini AI",
+                        text = stringResource(R.string.settings_api_key_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = MinimalPalette.InkPrimary
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Зберігається лише на цьому пристрої для аналізу нових відео.",
+                    text = stringResource(R.string.settings_api_key_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MinimalPalette.InkSecondary
                 )
@@ -1071,7 +1316,7 @@ private fun SettingsTab(
                 OutlinedTextField(
                     value = apiKeyInput,
                     onValueChange = { apiKeyInput = it },
-                    placeholder = { Text("Вставте ключ Gemini API") },
+                    placeholder = { Text(stringResource(R.string.settings_api_key_placeholder)) },
                     singleLine = true,
                     visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -1082,7 +1327,15 @@ private fun SettingsTab(
                         }
                     ),
                     trailingIcon = {
-                        IconButton(onClick = { showApiKey = !showApiKey }) {
+                        IconButton(
+                            onClick = {
+                                if (showApiKey) {
+                                    showApiKey = false
+                                } else {
+                                    onRequirePin { showApiKey = true }
+                                }
+                            }
+                        ) {
                             Icon(
                                 imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                 contentDescription = stringResource(
@@ -1123,7 +1376,7 @@ private fun SettingsTab(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = "Очистити",
+                            text = stringResource(R.string.action_clear),
                             color = if (canClearKey) MinimalPalette.InkPrimary else MinimalPalette.InkTertiary
                         )
                     }
@@ -1136,7 +1389,7 @@ private fun SettingsTab(
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MinimalPalette.AccentDark,
-                            contentColor = Color.White,
+                            contentColor = MinimalPalette.OnAccent,
                             disabledContainerColor = MinimalPalette.SurfaceMuted,
                             disabledContentColor = MinimalPalette.InkTertiary
                         ),
@@ -1145,7 +1398,7 @@ private fun SettingsTab(
                             .weight(1f)
                             .heightIn(min = 48.dp)
                     ) {
-                        Text("Зберегти")
+                        Text(stringResource(R.string.action_save))
                     }
                 }
             }
@@ -1154,13 +1407,13 @@ private fun SettingsTab(
         item {
             MinimalCard {
                 Text(
-                    text = "Щоденний ліміт розваг (1–2 год)",
+                    text = stringResource(R.string.settings_limit_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MinimalPalette.InkPrimary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Освітній контент та саморозвиток доступні без обмежень.",
+                    text = stringResource(R.string.settings_limit_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MinimalPalette.InkSecondary
                 )
@@ -1190,9 +1443,13 @@ private fun SettingsTab(
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
                             ) {
                                 Text(
-                                    text = "$minutes хв",
+                                    text = if (minutes == 0) {
+                                        stringResource(R.string.duration_zero_s)
+                                    } else {
+                                        stringResource(R.string.duration_minutes, minutes)
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) Color.White else MinimalPalette.InkPrimary,
+                                    color = if (selected) MinimalPalette.OnAccent else MinimalPalette.InkPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1222,7 +1479,7 @@ private fun SettingsTab(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "PIN-код (опційно)",
+                            text = stringResource(R.string.settings_pin_title),
                             style = MaterialTheme.typography.titleMedium,
                             color = MinimalPalette.InkPrimary,
                             maxLines = 1,
@@ -1230,7 +1487,9 @@ private fun SettingsTab(
                         )
                     }
                     StatusPill(
-                        text = if (state.settings.isPinEnabled) "Увімкнено" else "Вимкнено",
+                        text = stringResource(
+                            if (state.settings.isPinEnabled) R.string.status_enabled else R.string.status_disabled
+                        ),
                         background = if (state.settings.isPinEnabled) MinimalPalette.PositiveBg else MinimalPalette.SurfaceMuted,
                         foreground = if (state.settings.isPinEnabled) MinimalPalette.PositiveFg else MinimalPalette.InkSecondary
                     )
@@ -1238,7 +1497,7 @@ private fun SettingsTab(
 
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Захищає збільшення ліміту та вимкнення обмежень від імпульсивних змін.",
+                    text = stringResource(R.string.settings_pin_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MinimalPalette.InkSecondary
                 )
@@ -1254,7 +1513,10 @@ private fun SettingsTab(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                     ) {
-                        Text("Вимкнути PIN-код", color = MinimalPalette.InkPrimary)
+                        Text(
+                            text = stringResource(R.string.settings_pin_disable),
+                            color = MinimalPalette.InkPrimary
+                        )
                     }
                 } else {
                     Row(
@@ -1265,7 +1527,7 @@ private fun SettingsTab(
                         OutlinedTextField(
                             value = pinInput,
                             onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pinInput = it },
-                            placeholder = { Text("4 цифри") },
+                            placeholder = { Text(stringResource(R.string.settings_pin_placeholder)) },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(
@@ -1295,14 +1557,14 @@ private fun SettingsTab(
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MinimalPalette.AccentDark,
-                                contentColor = Color.White,
+                                contentColor = MinimalPalette.OnAccent,
                                 disabledContainerColor = MinimalPalette.SurfaceMuted,
                                 disabledContentColor = MinimalPalette.InkTertiary
                             ),
                             elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                             modifier = Modifier.heightIn(min = 52.dp)
                         ) {
-                            Text("Задати")
+                            Text(stringResource(R.string.action_set))
                         }
                     }
                 }
@@ -1312,13 +1574,16 @@ private fun SettingsTab(
         item {
             MinimalCard {
                 Text(
-                    text = "Збережені дані на пристрої",
+                    text = stringResource(R.string.settings_data_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MinimalPalette.InkPrimary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Збережено ${formatVideoCount(state.cacheCount)} — це пришвидшує перевірку та економить ліміт API.",
+                    text = stringResource(
+                        R.string.settings_data_desc,
+                        pluralStringResource(R.plurals.cached_video_count, state.cacheCount, state.cacheCount)
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MinimalPalette.InkSecondary
                 )
@@ -1340,7 +1605,7 @@ private fun SettingsTab(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = "Очистити кеш",
+                            text = stringResource(R.string.settings_btn_clear_cache),
                             color = if (state.cacheCount > 0) MinimalPalette.InkPrimary else MinimalPalette.InkTertiary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1359,8 +1624,115 @@ private fun SettingsTab(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = "Очистити історію",
+                            text = stringResource(R.string.settings_btn_clear_history),
                             color = if (state.recentLogs.isNotEmpty()) MinimalPalette.InkPrimary else MinimalPalette.InkTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceAndLanguageCard(
+    selectedLanguageTag: String,
+    selectedThemeMode: AppThemeMode,
+    onSelectLanguage: (String) -> Unit,
+    onSelectThemeMode: (AppThemeMode) -> Unit
+) {
+    MinimalCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Outlined.Palette,
+                contentDescription = null,
+                tint = MinimalPalette.InkPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.appearance_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MinimalPalette.InkPrimary
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = stringResource(R.string.appearance_language_label),
+            style = MaterialTheme.typography.bodySmall,
+            color = MinimalPalette.InkSecondary
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        SegmentedOptionRow(
+            options = AppLanguage.entries.map { it.tag to it.nativeLabel },
+            selectedKey = selectedLanguageTag,
+            onSelect = onSelectLanguage
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = stringResource(R.string.appearance_theme_label),
+            style = MaterialTheme.typography.bodySmall,
+            color = MinimalPalette.InkSecondary
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        SegmentedOptionRow(
+            options = listOf(
+                AppThemeMode.SYSTEM.name to stringResource(R.string.theme_system),
+                AppThemeMode.LIGHT.name to stringResource(R.string.theme_light),
+                AppThemeMode.DARK.name to stringResource(R.string.theme_dark)
+            ),
+            selectedKey = selectedThemeMode.name,
+            onSelect = { key -> onSelectThemeMode(AppThemeMode.fromRaw(key)) }
+        )
+    }
+}
+
+@Composable
+private fun SegmentedOptionRow(
+    options: List<Pair<String, String>>,
+    selectedKey: String,
+    onSelect: (String) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MinimalPalette.SurfaceMuted,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            options.forEach { (key, label) ->
+                val selected = key == selectedKey
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (selected) MinimalPalette.Surface else Color.Transparent,
+                    shadowElevation = if (selected) 1.dp else 0.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 42.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .selectable(
+                            selected = selected,
+                            role = Role.RadioButton,
+                            onClick = { onSelect(key) }
+                        )
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) MinimalPalette.InkPrimary else MinimalPalette.InkSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1479,7 +1851,7 @@ private fun PinVerificationDialog(
         containerColor = MinimalPalette.Surface,
         title = {
             Text(
-                text = "Введіть PIN-код",
+                text = stringResource(R.string.dialog_pin_title),
                 style = MaterialTheme.typography.titleMedium,
                 color = MinimalPalette.InkPrimary
             )
@@ -1487,7 +1859,7 @@ private fun PinVerificationDialog(
         text = {
             Column {
                 Text(
-                    text = "Потрібне підтвердження для зміни обмежень.",
+                    text = stringResource(R.string.dialog_pin_msg),
                     style = MaterialTheme.typography.bodySmall,
                     color = MinimalPalette.InkSecondary
                 )
@@ -1495,7 +1867,7 @@ private fun PinVerificationDialog(
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin = it },
-                    placeholder = { Text("4 цифри") },
+                    placeholder = { Text(stringResource(R.string.settings_pin_placeholder)) },
                     singleLine = true,
                     isError = errorMessage != null,
                     visualTransformation = PasswordVisualTransformation(),
@@ -1527,7 +1899,7 @@ private fun PinVerificationDialog(
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MinimalPalette.AccentDark,
-                    contentColor = Color.White
+                    contentColor = MinimalPalette.OnAccent
                 )
             ) {
                 Text(stringResource(R.string.action_confirm))
@@ -1555,14 +1927,15 @@ private fun minimalTextFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedTextColor = MinimalPalette.InkPrimary
 )
 
+@Composable
 private fun formatDuration(totalSeconds: Long): String {
     val safe = totalSeconds.coerceAtLeast(0L)
     val hours = safe / 3600L
     val minutes = (safe % 3600L) / 60L
     return when {
-        hours > 0L -> "$hours год $minutes хв"
-        minutes > 0L -> "$minutes хв"
-        else -> "$safe с"
+        hours > 0L -> stringResource(R.string.duration_hours_minutes, hours, minutes)
+        minutes > 0L -> stringResource(R.string.duration_minutes, minutes)
+        else -> stringResource(R.string.duration_seconds, safe)
     }
 }
 
@@ -1570,20 +1943,3 @@ private fun formatTime(timestampMs: Long): String =
     Instant.ofEpochMilli(timestampMs)
         .atZone(ZoneId.systemDefault())
         .format(TIME_FORMATTER)
-
-private fun formatLogCount(count: Int): String =
-    "$count ${ukPlural(count, "запис", "записи", "записів")}"
-
-private fun formatVideoCount(count: Int): String =
-    "$count ${ukPlural(count, "перевірене відео", "перевірені відео", "перевірених відео")}"
-
-private fun ukPlural(n: Int, one: String, few: String, many: String): String {
-    val mod100 = n % 100
-    val mod10 = n % 10
-    return when {
-        mod100 in 11..14 -> many
-        mod10 == 1 -> one
-        mod10 in 2..4 -> few
-        else -> many
-    }
-}

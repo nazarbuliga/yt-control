@@ -17,6 +17,6 @@ interface GeminiApiService {
     companion object {
         const val BASE_URL = "https://generativelanguage.googleapis.com/"
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
-        val FALLBACK_MODELS = listOf("gemini-3.5-flash-lite", "gemini-2.5-flash")
+        val FALLBACK_MODELS = listOf("gemini-3.5-flash-lite", "gemini-flash-latest")
     }
 }

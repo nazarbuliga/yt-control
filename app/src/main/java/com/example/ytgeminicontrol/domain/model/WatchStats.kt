@@ -8,7 +8,7 @@ data class WatchStats(
     val dailyLimitMinutes: Int = AppSettings.DEFAULT_DAILY_LIMIT_MINUTES
 ) {
     val dailyLimitSeconds: Long
-        get() = dailyLimitMinutes.coerceAtLeast(1) * 60L
+        get() = dailyLimitMinutes.coerceAtLeast(0) * 60L
 
     val remainingEntertainmentSeconds: Long
         get() = (dailyLimitSeconds - entertainmentSeconds).coerceAtLeast(0L)

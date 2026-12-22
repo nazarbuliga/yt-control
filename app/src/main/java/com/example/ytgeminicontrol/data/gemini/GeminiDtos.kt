@@ -4,13 +4,14 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class GeminiRequest(
+    val systemInstruction: GeminiContent? = null,
     val contents: List<GeminiContent>,
     val generationConfig: GeminiGenerationConfig = GeminiGenerationConfig()
 )
 
 @Serializable
 data class GeminiContent(
-    val role: String = "user",
+    val role: String? = "user",
     val parts: List<GeminiPart>
 )
 
@@ -22,8 +23,14 @@ data class GeminiPart(
 @Serializable
 data class GeminiGenerationConfig(
     val temperature: Double = 0.0,
-    val maxOutputTokens: Int = 64,
-    val responseMimeType: String = "application/json"
+    val maxOutputTokens: Int = 256,
+    val responseMimeType: String = "application/json",
+    val thinkingConfig: GeminiThinkingConfig? = GeminiThinkingConfig()
+)
+
+@Serializable
+data class GeminiThinkingConfig(
+    val thinkingBudget: Int = 0
 )
 
 @Serializable

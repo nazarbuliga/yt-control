@@ -14,32 +14,182 @@ data class NodeSnapshot(
     val depth: Int
 )
 
+sealed interface WatchWindowState {
+    data object NotWatching : WatchWindowState
+    data object AdPlaying : WatchWindowState
+    data object WatchingWithoutTitle : WatchWindowState
+    data class Watching(
+        val video: VideoInfo,
+        val hasHeaderAnchor: Boolean = true,
+        val hasCommentsCue: Boolean = false
+    ) : WatchWindowState
+}
+
 @Singleton
 class NodeFinder @Inject constructor() {
 
-    fun extractVideoInfo(rootNode: AccessibilityNodeInfo?): VideoInfo? {
-        if (rootNode == null) return null
+    fun inspectWatchWindow(rootNode: AccessibilityNodeInfo?): WatchWindowState {
+        if (rootNode == null) return WatchWindowState.NotWatching
         val snapshots = collectSnapshots(rootNode)
-        return extractFromSnapshots(snapshots)
+        return inspectFromSnapshots(snapshots)
+    }
+
+    fun extractVideoInfo(rootNode: AccessibilityNodeInfo?): VideoInfo? {
+        return when (val state = inspectWatchWindow(rootNode)) {
+            is WatchWindowState.Watching -> state.video
+            else -> null
+        }
     }
 
     internal fun extractFromSnapshots(snapshots: List<NodeSnapshot>): VideoInfo? {
-        if (snapshots.isEmpty()) return null
+        return when (val state = inspectFromSnapshots(snapshots)) {
+            is WatchWindowState.Watching -> state.video
+            else -> null
+        }
+    }
+
+    internal fun inspectFromSnapshots(snapshots: List<NodeSnapshot>): WatchWindowState {
+        if (snapshots.isEmpty()) return WatchWindowState.NotWatching
 
         val isShorts = detectShorts(snapshots)
         val isWatchScreen = isShorts || detectWatchScreen(snapshots)
-        if (!isWatchScreen) return null
+        if (!isWatchScreen) return WatchWindowState.NotWatching
+
+        if (detectAdPlaying(snapshots)) {
+            return WatchWindowState.AdPlaying
+        }
 
         val channel = extractChannel(snapshots, isShorts)
         val title = extractTitle(snapshots, channel, isShorts)
 
-        if (title.isBlank() && !isShorts) return null
+        if (title.isBlank() && !isShorts) {
+            return WatchWindowState.WatchingWithoutTitle
+        }
 
-        return VideoInfo(
-            title = title.ifBlank { if (isShorts) "YouTube Short" else "" },
-            channel = channel,
-            isShorts = isShorts
+        val hasHeaderAnchor = isShorts || hasVideoHeaderAnchor(snapshots)
+        val hasCommentsCue = !isShorts && detectCommentsCue(snapshots)
+        return WatchWindowState.Watching(
+            video = VideoInfo(
+                title = title.ifBlank { if (isShorts) "YouTube Short" else "" },
+                channel = channel,
+                isShorts = isShorts
+            ),
+            hasHeaderAnchor = hasHeaderAnchor,
+            hasCommentsCue = hasCommentsCue
         )
+    }
+
+    private fun detectCommentsCue(snapshots: List<NodeSnapshot>): Boolean {
+        for (node in snapshots) {
+            val text = node.text
+            val desc = node.contentDescription
+
+            if (text.contains("додати коментар", ignoreCase = true) ||
+                text.contains("напишіть коментар", ignoreCase = true) ||
+                text.contains("add a comment", ignoreCase = true) ||
+                text.contains("добавить комментарий", ignoreCase = true) ||
+                text.contains("введите комментарий", ignoreCase = true) ||
+                desc.contains("додати коментар", ignoreCase = true) ||
+                desc.contains("add a comment", ignoreCase = true) ||
+                desc.contains("добавить комментарий", ignoreCase = true)
+            ) {
+                return true
+            }
+
+            if (text.equals("відповісти", ignoreCase = true) ||
+                text.equals("reply", ignoreCase = true) ||
+                text.equals("ответить", ignoreCase = true) ||
+                text.equals("найновіші", ignoreCase = true) ||
+                text.equals("newest", ignoreCase = true) ||
+                text.equals("сначала новые", ignoreCase = true) ||
+                desc.equals("відповісти", ignoreCase = true) ||
+                desc.equals("reply", ignoreCase = true) ||
+                desc.equals("ответить", ignoreCase = true)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun hasVideoHeaderAnchor(snapshots: List<NodeSnapshot>): Boolean {
+        for (node in snapshots) {
+            val id = node.viewId
+            val text = node.text
+            val desc = node.contentDescription
+
+            if (id.contains("video_title", ignoreCase = true) ||
+                id.contains("channel_name", ignoreCase = true) ||
+                id.contains("owner_text", ignoreCase = true)
+            ) {
+                return true
+            }
+
+            if (text.equals("subscribe", ignoreCase = true) ||
+                text.equals("subscribed", ignoreCase = true) ||
+                text.equals("підписатися", ignoreCase = true) ||
+                text.equals("ви підписані", ignoreCase = true) ||
+                text.equals("подписаться", ignoreCase = true) ||
+                text.equals("вы подписаны", ignoreCase = true)
+            ) {
+                return true
+            }
+
+            if (CHANNEL_DESC_PREFIXES.any { desc.startsWith(it, ignoreCase = true) }) {
+                return true
+            }
+
+            if (text.contains("subscriber", ignoreCase = true) ||
+                text.contains("підписник", ignoreCase = true) ||
+                text.contains("подписчик", ignoreCase = true) ||
+                desc.contains("subscriber", ignoreCase = true) ||
+                desc.contains("підписник", ignoreCase = true) ||
+                desc.contains("подписчик", ignoreCase = true)
+            ) {
+                return true
+            }
+
+            if (text.contains("усі сповіщення", ignoreCase = true) ||
+                text.contains("all notifications", ignoreCase = true) ||
+                text.contains("все уведомления", ignoreCase = true) ||
+                desc.contains("усі сповіщення", ignoreCase = true) ||
+                desc.contains("all notifications", ignoreCase = true) ||
+                desc.contains("все уведомления", ignoreCase = true)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal fun detectAdPlaying(snapshots: List<NodeSnapshot>): Boolean {
+        for (node in snapshots) {
+            val id = node.viewId
+            val text = node.text
+            val desc = node.contentDescription
+
+            if (AD_VIEW_ID_MARKERS.any { id.contains(it, ignoreCase = true) }) {
+                return true
+            }
+
+            if (isAdLabel(text) || isAdLabel(desc)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isAdLabel(raw: String): Boolean {
+        if (raw.isEmpty()) return false
+        val trimmed = raw.trim()
+        if (AD_EXACT_LABELS.any { it.equals(trimmed, ignoreCase = true) }) {
+            return true
+        }
+        val lower = trimmed.lowercase()
+        if (AD_PREFIX_MARKERS.any { lower.startsWith(it) }) {
+            return true
+        }
+        return AD_COUNTDOWN_REGEX.containsMatchIn(trimmed)
     }
 
     @Suppress("DEPRECATION")
@@ -169,7 +319,32 @@ class NodeFinder @Inject constructor() {
         return false
     }
 
+    private fun hasBottomNavBar(snapshots: List<NodeSnapshot>): Boolean {
+        var matchedTabs = 0
+        var sawHome = false
+        var sawSubscriptions = false
+        var sawYouOrLibrary = false
+        var sawShorts = false
+
+        for (node in snapshots) {
+            val label = node.text.ifBlank { node.contentDescription }.trim().lowercase()
+            if (label.isEmpty() || label.length > 20) continue
+            when (label) {
+                "головна", "home", "главная" -> if (!sawHome) { sawHome = true; matchedTabs++ }
+                "підписки", "subscriptions", "подписки" -> if (!sawSubscriptions) { sawSubscriptions = true; matchedTabs++ }
+                "ви", "you", "вы", "бібліотека", "library", "библиотека" -> if (!sawYouOrLibrary) { sawYouOrLibrary = true; matchedTabs++ }
+                "shorts" -> if (!sawShorts) { sawShorts = true; matchedTabs++ }
+            }
+            if (matchedTabs >= 3) return true
+        }
+        return false
+    }
+
     private fun detectWatchScreen(snapshots: List<NodeSnapshot>): Boolean {
+        // When the bottom navigation bar is visible (Home, Subscriptions, Library),
+        // any play/pause cue comes from a miniplayer or inline feed preview — NOT a full watch page.
+        if (hasBottomNavBar(snapshots)) return false
+
         var signalCount = 0
         for (node in snapshots) {
             val id = node.viewId
@@ -211,13 +386,25 @@ class NodeFinder @Inject constructor() {
     }
 
     private fun extractChannel(snapshots: List<NodeSnapshot>, isShorts: Boolean): String {
-        // 1. Explicit contentDescription cues ("Go to channel X", "Перейти на канал X")
+        // 1. Subscriber-bearing contentDescription from the active video header
+        //    e.g. "itpedia 2,45 млн підписників" or "Rick Astley, офіційний канал виконавця 4,57 млн підписників"
+        //    Checked before CHANNEL_DESC_PREFIXES so recommended feed cards below the player don't win.
+        for (node in snapshots) {
+            val desc = node.contentDescription
+            if (desc.isEmpty()) continue
+            val extracted = extractChannelFromSubscriberDesc(desc)
+            if (extracted != null && !isNoiseText(extracted)) {
+                return extracted.take(80)
+            }
+        }
+
+        // 2. Explicit contentDescription cues ("Go to channel X", "Перейти до каналу \"X\"", "Перейти на канал X")
         for (node in snapshots) {
             val desc = node.contentDescription
             if (desc.isEmpty()) continue
             for (prefix in CHANNEL_DESC_PREFIXES) {
                 if (desc.startsWith(prefix, ignoreCase = true)) {
-                    val candidate = desc.substring(prefix.length).trim().trimStart(':', '-', ' ')
+                    val candidate = cleanChannelCandidate(desc.substring(prefix.length))
                     if (candidate.isNotBlank() && !isNoiseText(candidate)) {
                         return candidate.take(80)
                     }
@@ -225,7 +412,7 @@ class NodeFinder @Inject constructor() {
             }
         }
 
-        // 2. @handle pattern (very common in Shorts and modern YouTube layouts)
+        // 3. @handle pattern (very common in Shorts and modern YouTube layouts)
         for (node in snapshots) {
             val raw = node.text.ifBlank { node.contentDescription }
             if (raw.startsWith("@") && raw.length in 2..50 && !raw.contains(' ')) {
@@ -233,25 +420,26 @@ class NodeFinder @Inject constructor() {
             }
         }
 
-        // 3. Known channel resource IDs as secondary hint
+        // 4. Known channel resource IDs as secondary hint
         for (node in snapshots) {
             val id = node.viewId
             if (id.contains("channel_name", ignoreCase = true) ||
                 id.contains("owner_text", ignoreCase = true) ||
                 id.contains("reel_channel", ignoreCase = true)
             ) {
-                val candidate = node.text.ifBlank { node.contentDescription }
+                val candidate = cleanChannelCandidate(node.text.ifBlank { node.contentDescription })
                 if (candidate.isNotBlank() && !isNoiseText(candidate)) {
                     return candidate.take(80)
                 }
             }
         }
 
-        // 4. Text immediately preceding a subscriber count ("1.2M subscribers" / "підписників")
+        // 5. Text immediately preceding a subscriber count ("1.2M subscribers" / "підписників")
         for (i in 1 until snapshots.size) {
             val curr = snapshots[i].text
             if (curr.contains("subscriber", ignoreCase = true) ||
-                curr.contains("підписник", ignoreCase = true)
+                curr.contains("підписник", ignoreCase = true) ||
+                curr.contains("подписчик", ignoreCase = true)
             ) {
                 val prev = snapshots[i - 1].text
                 if (prev.length in 2..60 && !isNoiseText(prev)) {
@@ -263,6 +451,21 @@ class NodeFinder @Inject constructor() {
         return if (isShorts) "Shorts Creator" else ""
     }
 
+    private fun extractChannelFromSubscriberDesc(rawDesc: String): String? {
+        val desc = rawDesc.trim()
+        val match = SUBSCRIBER_DESC_REGEX.matchEntire(desc) ?: return null
+        val beforeCount = match.groupValues[1]
+            .replace(OFFICIAL_CHANNEL_SUFFIX_REGEX, "")
+            .trim()
+        val cleaned = cleanChannelCandidate(beforeCount)
+        return cleaned.takeIf { it.length in 2..80 }
+    }
+
+    private fun cleanChannelCandidate(raw: String): String =
+        raw.trim()
+            .trimStart(':', '-', ' ')
+            .trim('"', '\'', '«', '»', '“', '”', '„', ' ')
+
     private fun extractTitle(
         snapshots: List<NodeSnapshot>,
         channel: String,
@@ -271,7 +474,9 @@ class NodeFinder @Inject constructor() {
         // 1. Secondary hint: explicit title view IDs if present
         for (node in snapshots) {
             val id = node.viewId
-            if ((id.contains("title", ignoreCase = true) && !id.contains("channel", ignoreCase = true)) ||
+            if (isIgnoredTitleViewId(id)) continue
+            if ((id.contains("title", ignoreCase = true) &&
+                    !id.contains("channel", ignoreCase = true)) ||
                 (isShorts && id.contains("reel_main_title", ignoreCase = true))
             ) {
                 val candidate = node.text.ifBlank { node.contentDescription }
@@ -284,6 +489,7 @@ class NodeFinder @Inject constructor() {
         // 2. Text / contentDescription heuristics (independent of viewIdResourceName)
         var firstFallback = ""
         for (node in snapshots) {
+            if (isIgnoredTitleViewId(node.viewId)) continue
             if (!node.className.contains("TextView", ignoreCase = true) && node.text.isEmpty()) continue
             val candidate = node.text.ifBlank { node.contentDescription }
             if (!isValidTitleCandidate(candidate, channel)) continue
@@ -299,6 +505,11 @@ class NodeFinder @Inject constructor() {
         return firstFallback
     }
 
+    private fun isIgnoredTitleViewId(viewId: String): Boolean =
+        viewId.contains("subtitle", ignoreCase = true) ||
+            viewId.contains("caption", ignoreCase = true) ||
+            viewId.contains("chapter", ignoreCase = true)
+
     private fun isValidTitleCandidate(text: String, channel: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.length < 4 || trimmed.length > 200) return false
@@ -310,12 +521,17 @@ class NodeFinder @Inject constructor() {
 
     private fun isNoiseText(raw: String): Boolean {
         val trimmed = raw.trim()
+        val lower = trimmed.lowercase()
         if (IGNORED_EXACT_LABELS.any { it.equals(trimmed, ignoreCase = true) }) return true
+        if (IGNORED_PREFIXES.any { lower.startsWith(it) }) return true
+        if (SECTION_HEADER_PREFIX_REGEX.containsMatchIn(trimmed)) return true
         if (DURATION_REGEX.matches(trimmed)) return true
         if (COUNT_ONLY_REGEX.matches(trimmed)) return true
+        if (VIEW_COUNT_REGEX.containsMatchIn(trimmed)) return true
         if (trimmed.contains("views", ignoreCase = true) && trimmed.contains("ago", ignoreCase = true)) return true
         if (trimmed.contains("перегляд", ignoreCase = true) && trimmed.contains("тому", ignoreCase = true)) return true
-        if (trimmed.contains("subscribers", ignoreCase = true) || trimmed.contains("підписник", ignoreCase = true)) return true
+        if (trimmed.contains("просмотр", ignoreCase = true) && trimmed.contains("назад", ignoreCase = true)) return true
+        if (trimmed.contains("subscribers", ignoreCase = true) || trimmed.contains("підписник", ignoreCase = true) || trimmed.contains("подписчик", ignoreCase = true)) return true
         if (trimmed.startsWith("sponsored", ignoreCase = true) || trimmed.startsWith("реклама", ignoreCase = true)) return true
         return false
     }
@@ -328,24 +544,128 @@ class NodeFinder @Inject constructor() {
 
         private val CHANNEL_DESC_PREFIXES = listOf(
             "Go to channel",
+            "Перейти до каналу",
             "Перейти на канал",
             "Channel:",
             "Канал:"
         )
 
+        private val SUBSCRIBER_DESC_REGEX = Regex(
+            "^(.+?)\\s+[\\d.,\\s\\u00a0]+(?:тис|млн|тыс|k|m|b)?\\.?\\s*(?:підписник\\S*|подписчик\\S*|subscriber\\S*).*$",
+            setOf(RegexOption.IGNORE_CASE)
+        )
+
+        private val OFFICIAL_CHANNEL_SUFFIX_REGEX = Regex(
+            ",\\s*(?:офіційний канал\\S*|официальный канал\\S*|official\\s+(?:artist\\s+)?channel).*$",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val AD_VIEW_ID_MARKERS = listOf(
+            "skip_ad",
+            "ad_skip",
+            "ad_overlay",
+            "ad_progress",
+            "ad_countdown",
+            "ad_badge",
+            "ad_info",
+            "ad_cta",
+            "visit_advertiser"
+        )
+
+        private val AD_EXACT_LABELS = setOf(
+            "skip", "skip ad", "skip ads",
+            "пропустити", "пропустити рекламу",
+            "пропустить", "пропустить рекламу",
+            "ad", "реклама", "sponsored",
+            "why this ad", "my ad center",
+            "чому ця реклама", "почему это объявление",
+            "visit advertiser", "перейти на сайт рекламодавця"
+        )
+
+        private val AD_PREFIX_MARKERS = listOf(
+            "skip ad",
+            "skip in ",
+            "пропустити через",
+            "пропустить через",
+            "sponsored ·",
+            "sponsored •",
+            "реклама ·",
+            "реклама •",
+            "ad ·",
+            "ad •"
+        )
+
+        private val AD_COUNTDOWN_REGEX = Regex(
+            "^(ad|реклама)\\s+\\d+\\s+(of|із|з|из)\\s+\\d+",
+            RegexOption.IGNORE_CASE
+        )
+
         private val DURATION_REGEX = Regex("^\\d{1,2}:\\d{2}(:\\d{2})?$")
-        private val COUNT_ONLY_REGEX = Regex("^[\\d.,]+\\s*[kmbкмлнтыс]*$", RegexOption.IGNORE_CASE)
+        private val COUNT_ONLY_REGEX = Regex("^[\\d.,\\s\\u00a0]+\\s*[kmbкмлнтыис]*\\.?$", RegexOption.IGNORE_CASE)
+        private val VIEW_COUNT_REGEX = Regex("^[\\d.,\\s\\u00a0]+(тис|млн|тыс|k|m|b)?\\.?\\s*(перегляд|просмотр|view)", RegexOption.IGNORE_CASE)
+
+        private val SECTION_HEADER_PREFIX_REGEX = Regex(
+            "^(від|from|от)\\s*:",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val IGNORED_PREFIXES = listOf(
+            "від:",
+            "from:",
+            "от:",
+            "turn on captions",
+            "turn off captions",
+            "enable captions",
+            "disable captions",
+            "увімкнути субтитри",
+            "вимкнути субтитри",
+            "включить субтитры",
+            "выключить субтитры",
+            "double tap",
+            "двічі торкніться",
+            "seek ",
+            "перемотати",
+            "rewind ",
+            "fast forward ",
+            "go to channel",
+            "перейти на канал",
+            "show more",
+            "show less",
+            "показати більше",
+            "показать ещё"
+        )
 
         private val IGNORED_EXACT_LABELS = setOf(
-            "subscribe", "subscribed", "підписатися", "ви підписані",
-            "share", "поділитися", "download", "завантажити",
-            "save", "зберегти", "remix", "ремікс", "clip", "кліп",
-            "comments", "коментарі", "like", "dislike", "подобається",
+            "subscribe", "subscribed", "підписатися", "ви підписані", "подписаться", "вы подписаны",
+            "share", "поділитися", "поделиться", "download", "завантажити", "скачать",
+            "save", "зберегти", "сохранить", "remix", "ремікс", "clip", "кліп",
+            "comments", "коментарі", "комментарии", "like", "dislike", "подобається", "не подобається",
             "home", "shorts", "subscriptions", "you", "library",
             "головна", "підписки", "ви", "бібліотека",
-            "autoplay", "captions", "settings", "more", "skip", "ad",
-            "live", "новинки", "all", "усі", "search", "пошук",
-            "join", "спонсорувати", "thanks", "дякую", "report", "поскаржитися"
+            "autoplay", "автовідтворення", "автовоспроизведение",
+            "captions", "subtitles", "cc", "субтитри", "субтитры",
+            "settings", "налаштування", "настройки", "more", "додатково", "більше", "ещё",
+            "skip", "пропустити", "пропустить", "ad", "реклама",
+            "live", "наживо", "пряма трансляція", "прямой эфир", "в эфире", "live stream", "live chat", "чат",
+            "новинки", "all", "усі", "search", "пошук",
+            "join", "спонсорувати", "thanks", "дякую", "report", "поскаржитися",
+            "pause", "play", "replay", "пауза", "відтворити", "призупинити", "повторити",
+            "fullscreen", "minimize", "згорнути", "свернуть", "close", "закрити", "закрыть",
+            "mute", "unmute", "звук", "вимкнути звук", "ввімкнути звук",
+            "description", "опис", "quality", "якість", "speed", "швидкість",
+            "next video", "previous video", "наступне відео", "попереднє відео",
+            "у цьому відео", "in this video", "в этом видео",
+            "музика", "music", "музыка", "ігри", "gaming", "игры",
+            "подкасти", "podcasts", "подкасты", "новини", "news", "спорт", "sports",
+            "фільми", "movies", "розділи", "chapters", "главы",
+            "транскрипція", "transcript", "текст відео", "расшифровка видео",
+            "основні моменти", "key moments", "схожі", "related", "похожие",
+            "від цього автора", "from this creator",
+            "нещодавно завантажені", "нещодавні завантаження", "недавно загруженные", "recently uploaded",
+            "продовжити перегляд", "продолжить просмотр", "continue watching",
+            "рекомендовані", "recommended", "рекомендации", "тренди", "trending", "в тренде",
+            "новий", "новинка", "new", "новое", "для вас", "for you",
+            "переглянуто", "просмотрено", "watched"
         )
     }
 }

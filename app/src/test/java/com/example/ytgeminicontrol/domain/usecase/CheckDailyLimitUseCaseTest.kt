@@ -127,4 +127,40 @@ class CheckDailyLimitUseCaseTest {
             )
         }
     }
+
+    @Test
+    fun `blocks entertainment immediately in 0s mode while allowing education`() {
+        val settings = AppSettings(dailyLimitMinutes = 0, blockShorts = true)
+        val stats = WatchStats(
+            date = "2026-12-21",
+            entertainmentSeconds = 0L,
+            dailyLimitMinutes = 0
+        )
+
+        val entertainmentDecision = useCase.evaluate(
+            classification = ContentClassification(
+                allow = true,
+                category = ContentCategory.ENTERTAINMENT,
+                reason = "Розважальне відео"
+            ),
+            stats = stats,
+            settings = settings
+        )
+        assertTrue(entertainmentDecision is LimitDecision.Block)
+        assertEquals(
+            BlockReasonType.DAILY_LIMIT_EXCEEDED,
+            (entertainmentDecision as LimitDecision.Block).type
+        )
+
+        val educationDecision = useCase.evaluate(
+            classification = ContentClassification(
+                allow = true,
+                category = ContentCategory.EDUCATION,
+                reason = "Лекція"
+            ),
+            stats = stats,
+            settings = settings
+        )
+        assertEquals(LimitDecision.Allow, educationDecision)
+    }
 }

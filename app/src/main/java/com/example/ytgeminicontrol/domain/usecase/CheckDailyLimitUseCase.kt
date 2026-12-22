@@ -58,9 +58,14 @@ class CheckDailyLimitUseCase @Inject constructor(
 
         // Entertainment / Shorts (when shorts not outright blocked) consume daily limit
         return if (stats.isLimitExceeded) {
+            val message = if (settings.dailyLimitMinutes == 0) {
+                "Режим 0 с: розважальний контент заблоковано"
+            } else {
+                "Денний ліміт розважального контенту (${settings.dailyLimitMinutes} хв) вичерпано"
+            }
             LimitDecision.Block(
                 type = BlockReasonType.DAILY_LIMIT_EXCEEDED,
-                message = "Денний ліміт розважального контенту (${settings.dailyLimitMinutes} хв) вичерпано"
+                message = message
             )
         } else {
             LimitDecision.Allow

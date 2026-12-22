@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.YTGeminiControl" parent="android:Theme.Material.Light.NoActionBar">
+    <style name="Theme.YTGeminiControl" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:statusBarColor">#F6F6F7</item>
         <item name="android:navigationBarColor">#F6F6F7</item>
         <item name="android:windowLightStatusBar">true</item>

@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FocusTube</string>
+    <string name="app_subtitle">Спокійний контроль YouTube з Gemini AI</string>
+    <string name="accessibility_service_label">FocusTube YouTube Guard</string>
+    <string name="accessibility_service_description">Аналізує назви відео та канали в YouTube за допомогою Gemini AI для контролю щоденного ліміту розважального контенту та блокування Shorts.</string>
+    <string name="notification_listener_label">FocusTube Метадані медіа</string>
+
+    <string name="tab_overview">Огляд</string>
+    <string name="tab_rules">Правила</string>
+    <string name="tab_settings">Налаштування</string>
+
+    <string name="status_active">Активно</string>
+    <string name="status_inactive">Вимкнено</string>
+    <string name="status_enabled">Увімкнено</string>
+    <string name="status_disabled">Вимкнено</string>
+
+    <string name="action_show_key">Показати ключ</string>
+    <string name="action_hide_key">Сховати ключ</string>
+    <string name="action_cancel">Скасувати</string>
+    <string name="action_confirm">Підтвердити</string>
+    <string name="action_delete_rule">Видалити правило</string>
+    <string name="action_clear">Очистити</string>
+    <string name="action_save">Зберегти</string>
+    <string name="action_set">Задати</string>
+
+    <!-- Overlay -->
+    <string name="overlay_title">Доступ тимчасово обмежено</string>
+    <string name="overlay_dismiss">Зрозуміло</string>
+
+    <!-- Service status & onboarding -->
+    <string name="service_active_title">Служба контролю активна</string>
+    <string name="service_inactive_title">Потрібен дозвіл системи</string>
+    <string name="service_desc_disabled">Увімкніть FocusTube у системних налаштуваннях спеціальних можливостей.</string>
+    <string name="service_desc_no_key">Захист активний, але для розумної перевірки відео додайте ключ Gemini.</string>
+    <string name="service_desc_ready">YouTube автоматично контролюється з миттєвою локальною перевіркою.</string>
+    <string name="service_btn_add_key">Додати API-ключ</string>
+    <string name="service_btn_open_system_settings">Відкрити системні налаштування</string>
+    <string name="service_btn_system_settings">Системні налаштування</string>
+    <string name="service_btn_enable_guard">Увімкнути захист</string>
+
+    <string name="restricted_settings_title">Android 13+: обмежені налаштування</string>
+    <string name="restricted_settings_body">Якщо перемикач FocusTube у Спеціальних можливостях заблоковано, відкрийте «Про програму», натисніть ⋮ у правому верхньому куті та оберіть «Дозволити обмежені налаштування» (Allow restricted settings).</string>
+    <string name="restricted_settings_btn">Відкрити «Про програму»</string>
+
+    <string name="overlay_permission_title">Дозвіл «Поверх інших додатків»</string>
+    <string name="overlay_permission_body">Потрібен для повноекранного оверлею блокування поверх YouTube та вікна Picture-in-Picture.</string>
+    <string name="overlay_permission_btn">Надати дозвіл на оверлей</string>
+
+    <string name="notification_permission_title">Доступ до сповіщень (опційно)</string>
+    <string name="notification_permission_body">Дозволяє точно читати назву, канал і стан паузи YouTube через MediaSession — виправляє підписані канали й не враховує інші плеєри.</string>
+    <string name="notification_permission_btn">Надати доступ до сповіщень</string>
+
+    <!-- Overview: Daily limit & stats -->
+    <string name="daily_limit_card_title">Денний ліміт розваг</string>
+    <string name="daily_limit_progress_cd">Використано %1$d відсотків денного ліміту розваг</string>
+    <string name="daily_limit_exceeded">Ліміт на сьогодні вичерпано. Освітні відео залишаються доступними.</string>
+    <string name="daily_limit_remaining">Залишилось %1$s розважального контенту</string>
+    <string name="stat_education">Навчання</string>
+    <string name="stat_entertainment">Розваги</string>
+    <string name="stat_blocked">Блокувань</string>
+
+    <!-- Overview: Recent checks -->
+    <string name="recent_checks_title">Останні перевірки</string>
+    <string name="loading_data">Завантаження даних…</string>
+    <string name="history_empty_title">Історія поки порожня</string>
+    <string name="history_empty_body">Відкрийте відео в YouTube після активації захисту — тут з\'явиться історія перевірок.</string>
+    <string name="badge_blocked">Заблоковано</string>
+    <string name="badge_education">Освіта</string>
+    <string name="badge_shorts">Shorts</string>
+    <string name="badge_entertainment">Розваги</string>
+    <string name="chip_whitelist">У білий список</string>
+    <string name="chip_blacklist">У чорний список</string>
+
+    <!-- Rules tab -->
+    <string name="rules_shorts_title">Блокувати YouTube Shorts</string>
+    <string name="rules_shorts_desc">Миттєво закривати короткі відео без звернень до інтернету.</string>
+    <string name="rules_channels_title">Правила для каналів</string>
+    <string name="rules_channels_desc">Додані канали перевіряються миттєво на пристрої без ліміту запитів.</string>
+    <string name="rules_channel_placeholder">Назва каналу або @handle</string>
+    <string name="rules_btn_whitelist">Білий список</string>
+    <string name="rules_btn_blacklist">Чорний список</string>
+    <string name="rules_empty">Немає збережених правил каналів.</string>
+    <string name="rules_pill_whitelist">Білий список · Освіта</string>
+    <string name="rules_pill_blacklist">Чорний список · Блок</string>
+
+    <!-- Settings tab: Appearance & Language -->
+    <string name="appearance_section_title">Зовнішній вигляд і мова</string>
+    <string name="appearance_language_label">Мова додатку</string>
+    <string name="appearance_theme_label">Тема</string>
+    <string name="theme_system">Системна</string>
+    <string name="theme_light">Світла</string>
+    <string name="theme_dark">Темна</string>
+
+    <!-- Settings tab: API Key -->
+    <string name="settings_api_key_title">Ключ Gemini AI</string>
+    <string name="settings_api_key_desc">Зберігається зашифрованим лише на цьому пристрої для аналізу нових відео.</string>
+    <string name="settings_api_key_placeholder">Вставте ключ Gemini API</string>
+
+    <!-- Settings tab: Daily limit -->
+    <string name="settings_limit_title">Щоденний ліміт розваг (0 с – 2 год)</string>
+    <string name="settings_limit_desc">Освітній контент та саморозвиток доступні без обмежень.</string>
+
+    <!-- Settings tab: PIN -->
+    <string name="settings_pin_title">PIN-код (опційно)</string>
+    <string name="settings_pin_desc">Захищає збільшення ліміту та вимкнення обмежень від імпульсивних змін.</string>
+    <string name="settings_pin_disable">Вимкнути PIN-код</string>
+    <string name="settings_pin_placeholder">4 цифри</string>
+
+    <!-- Settings tab: Stored data -->
+    <string name="settings_data_title">Збережені дані на пристрої</string>
+    <string name="settings_data_desc">Збережено %1$s — це пришвидшує перевірку та економить ліміт API.</string>
+    <string name="settings_btn_clear_cache">Очистити кеш</string>
+    <string name="settings_btn_clear_history">Очистити історію</string>
+
+    <!-- Dialogs -->
+    <string name="dialog_clear_key_title">Очистити API-ключ?</string>
+    <string name="dialog_clear_key_msg">Без ключа нові відео не зможуть аналізуватися через Gemini AI.</string>
+    <string name="dialog_clear_cache_title">Очистити збережені результати?</string>
+    <string name="dialog_clear_cache_msg">Повторно переглянуті відео доведеться класифікувати заново.</string>
+    <string name="dialog_clear_log_title">Очистити історію перевірок?</string>
+    <string name="dialog_clear_log_msg">Усі записи з журналу останніх перевірок будуть видалені.</string>
+    <string name="dialog_pin_title">Введіть PIN-код</string>
+    <string name="dialog_pin_msg">Потрібне підтвердження для зміни обмежень.</string>
+    <string name="dialog_pin_error">Невірний PIN-код</string>
+
+    <!-- Duration & formatting -->
+    <string name="duration_zero_s">0 с</string>
+    <string name="duration_seconds">%1$d с</string>
+    <string name="duration_minutes">%1$d хв</string>
+    <string name="duration_hours_minutes">%1$d год %2$d хв</string>
+
+    <!-- Snackbar messages -->
+    <string name="msg_api_key_cleared">API-ключ очищено</string>
+    <string name="msg_api_key_saved">API-ключ збережено на пристрої</string>
+    <string name="msg_limit_updated">Денний ліміт оновлено: %1$d хв</string>
+    <string name="msg_shorts_enabled">Блокування Shorts увімкнено</string>
+    <string name="msg_shorts_disabled">Блокування Shorts вимкнено</string>
+    <string name="msg_pin_invalid">PIN-код має містити 4 цифри</string>
+    <string name="msg_pin_enabled">PIN-захист активовано</string>
+    <string name="msg_pin_disabled">PIN-захист вимкнено</string>
+    <string name="msg_channel_added_whitelist">Канал «%1$s» додано до білого списку</string>
+    <string name="msg_channel_added_blacklist">Канал «%1$s» додано до чорного списку</string>
+    <string name="msg_rule_removed">Правило видалено</string>
+    <string name="msg_cache_cleared">Збережені результати очищено</string>
+    <string name="msg_history_cleared">Історію перевірок очищено</string>
+
+    <plurals name="log_count">
+        <item quantity="one">%1$d запис</item>
+        <item quantity="few">%1$d записи</item>
+        <item quantity="many">%1$d записів</item>
+        <item quantity="other">%1$d запису</item>
+    </plurals>
+    <plurals name="cached_video_count">
+        <item quantity="one">%1$d перевірене відео</item>
+        <item quantity="few">%1$d перевірені відео</item>
+        <item quantity="many">%1$d перевірених відео</item>
+        <item quantity="other">%1$d перевіреного відео</item>
+    </plurals>
+</resources>

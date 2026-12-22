@@ -1,13 +1,16 @@
 package com.example.ytgeminicontrol.ui
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ytgeminicontrol.R
 import com.example.ytgeminicontrol.data.local.AppDao
 import com.example.ytgeminicontrol.data.local.ChannelRuleEntity
 import com.example.ytgeminicontrol.data.local.DailyWatchStatsEntity
 import com.example.ytgeminicontrol.data.local.DataStorePreferences
 import com.example.ytgeminicontrol.data.local.WatchLogEntity
 import com.example.ytgeminicontrol.domain.model.AppSettings
+import com.example.ytgeminicontrol.domain.model.AppThemeMode
 import com.example.ytgeminicontrol.domain.model.ChannelRule
 import com.example.ytgeminicontrol.domain.model.ClassificationSource
 import com.example.ytgeminicontrol.domain.model.ContentCategory
@@ -32,6 +35,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+data class UiMessage(
+    @StringRes val resId: Int,
+    val args: List<Any> = emptyList()
+)
+
 data class MainUiState(
     val isLoading: Boolean = true,
     val settings: AppSettings = AppSettings(),
@@ -39,7 +47,9 @@ data class MainUiState(
     val recentLogs: List<WatchLogItem> = emptyList(),
     val channelRules: List<ChannelRule> = emptyList(),
     val cacheCount: Int = 0,
-    val isServiceEnabled: Boolean = false
+    val isServiceEnabled: Boolean = false,
+    val isOverlayPermissionGranted: Boolean = false,
+    val isNotificationListenerGranted: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -51,10 +61,12 @@ class MainViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val isServiceEnabledFlow = MutableStateFlow(false)
+    private val isOverlayPermissionGrantedFlow = MutableStateFlow(false)
+    private val isNotificationListenerGrantedFlow = MutableStateFlow(false)
     private val todayDateFlow = MutableStateFlow(CheckDailyLimitUseCase.todayDateKey())
 
-    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val events: SharedFlow<String> = _events.asSharedFlow()
+    private val _events = MutableSharedFlow<UiMessage>(extraBufferCapacity = 4)
+    val events: SharedFlow<UiMessage> = _events.asSharedFlow()
 
     private val todayStatsPairFlow = todayDateFlow.flatMapLatest { date ->
         appDao.observeDailyStats(date).map { entity -> date to entity }
@@ -66,7 +78,9 @@ class MainViewModel @Inject constructor(
         appDao.observeRecentLogs(limit = 40),
         appDao.observeChannelRules(),
         appDao.observeCacheSize(),
-        isServiceEnabledFlow
+        isServiceEnabledFlow,
+        isOverlayPermissionGrantedFlow,
+        isNotificationListenerGrantedFlow
     ) { values ->
         val settings = values[0] as AppSettings
         @Suppress("UNCHECKED_CAST")
@@ -79,6 +93,8 @@ class MainViewModel @Inject constructor(
         val ruleEntities = values[3] as List<ChannelRuleEntity>
         val cacheCount = values[4] as Int
         val serviceEnabled = values[5] as Boolean
+        val overlayGranted = values[6] as Boolean
+        val notificationListenerGranted = values[7] as Boolean
 
         val watchStats = WatchStats(
             date = currentDate,
@@ -119,7 +135,9 @@ class MainViewModel @Inject constructor(
             recentLogs = logs,
             channelRules = rules,
             cacheCount = cacheCount,
-            isServiceEnabled = serviceEnabled
+            isServiceEnabled = serviceEnabled,
+            isOverlayPermissionGranted = overlayGranted,
+            isNotificationListenerGranted = notificationListenerGranted
         )
     }.stateIn(
         scope = viewModelScope,
@@ -129,6 +147,14 @@ class MainViewModel @Inject constructor(
 
     fun updateServiceStatus(enabled: Boolean) {
         isServiceEnabledFlow.value = enabled
+    }
+
+    fun updateOverlayPermissionStatus(granted: Boolean) {
+        isOverlayPermissionGrantedFlow.value = granted
+    }
+
+    fun updateNotificationListenerStatus(granted: Boolean) {
+        isNotificationListenerGrantedFlow.value = granted
     }
 
     fun refreshDateIfNeeded() {
@@ -141,40 +167,53 @@ class MainViewModel @Inject constructor(
     fun saveApiKey(rawKey: String) {
         viewModelScope.launch {
             preferences.saveApiKey(rawKey)
-            val msg = if (rawKey.isBlank()) "API-ключ очищено" else "API-ключ збережено на пристрої"
-            _events.emit(msg)
+            val msgRes = if (rawKey.isBlank()) R.string.msg_api_key_cleared else R.string.msg_api_key_saved
+            _events.emit(UiMessage(msgRes))
         }
     }
 
     fun updateDailyLimitMinutes(minutes: Int) {
         viewModelScope.launch {
             preferences.saveDailyLimitMinutes(minutes)
-            _events.emit("Денний ліміт оновлено: $minutes хв")
+            _events.emit(UiMessage(R.string.msg_limit_updated, listOf(minutes)))
         }
     }
 
     fun setBlockShorts(enabled: Boolean) {
         viewModelScope.launch {
             preferences.setBlockShorts(enabled)
-            _events.emit(if (enabled) "Блокування Shorts увімкнено" else "Блокування Shorts вимкнено")
+            val msgRes = if (enabled) R.string.msg_shorts_enabled else R.string.msg_shorts_disabled
+            _events.emit(UiMessage(msgRes))
+        }
+    }
+
+    fun updateThemeMode(themeMode: AppThemeMode) {
+        viewModelScope.launch {
+            preferences.saveThemeMode(themeMode)
+        }
+    }
+
+    fun updateLanguageTag(languageTag: String) {
+        viewModelScope.launch {
+            preferences.saveLanguageTag(languageTag)
         }
     }
 
     fun savePin(pin: String) {
         if (pin.length != 4 || !pin.all { it.isDigit() }) {
-            viewModelScope.launch { _events.emit("PIN-код має містити 4 цифри") }
+            viewModelScope.launch { _events.emit(UiMessage(R.string.msg_pin_invalid)) }
             return
         }
         viewModelScope.launch {
             preferences.setPin(pin)
-            _events.emit("PIN-захист активовано")
+            _events.emit(UiMessage(R.string.msg_pin_enabled))
         }
     }
 
     fun clearPin() {
         viewModelScope.launch {
             preferences.clearPin()
-            _events.emit("PIN-захист вимкнено")
+            _events.emit(UiMessage(R.string.msg_pin_disabled))
         }
     }
 
@@ -194,8 +233,12 @@ class MainViewModel @Inject constructor(
                 )
             )
             analyzeVideoUseCase.invalidateMemoryCache()
-            val label = if (ruleType == RuleType.WHITELIST) "білого" else "чорного"
-            _events.emit("Канал «$trimmed» додано до $label списку")
+            val msgRes = if (ruleType == RuleType.WHITELIST) {
+                R.string.msg_channel_added_whitelist
+            } else {
+                R.string.msg_channel_added_blacklist
+            }
+            _events.emit(UiMessage(msgRes, listOf(trimmed)))
         }
     }
 
@@ -203,7 +246,7 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             appDao.deleteChannelRule(channelNormalized)
             analyzeVideoUseCase.invalidateMemoryCache()
-            _events.emit("Правило видалено")
+            _events.emit(UiMessage(R.string.msg_rule_removed))
         }
     }
 
@@ -211,14 +254,14 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             appDao.clearAllCache()
             analyzeVideoUseCase.invalidateMemoryCache()
-            _events.emit("Збережені результати очищено")
+            _events.emit(UiMessage(R.string.msg_cache_cleared))
         }
     }
 
     fun clearWatchLog() {
         viewModelScope.launch {
             appDao.clearWatchLog()
-            _events.emit("Історію перевірок очищено")
+            _events.emit(UiMessage(R.string.msg_history_cleared))
         }
     }
 }
