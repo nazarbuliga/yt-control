@@ -92,15 +92,24 @@ object ShortFormBlocker {
         "inbox",
         "входящие",
         "надіслати повідомлення",
+        "напишіть повідомлення",
+        "повідомлення...",
+        "повідомлення…",
         "send a message",
+        "message...",
+        "message…",
         "отправить сообщение",
+        "написать сообщение",
+        "сообщение...",
+        "сообщение…",
         "активність і нові підписники",
         "системні сповіщення",
         "system notifications",
         "direct_chat",
         "im_chat",
         "chat_input",
-        "message_input"
+        "message_input",
+        "dm_chat"
     )
 
     private const val MAX_NODES = 180
