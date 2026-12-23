@@ -35,7 +35,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -66,8 +68,8 @@ private data class DataSnapshot(
     val currentDate: String,
     val statsEntity: DailyWatchStatsEntity?,
     val weeklyStats: List<DailyWatchStatsEntity>,
-    val logEntities: List<WatchLogEntity>,
-    val ruleEntities: List<ChannelRuleEntity>
+    val logs: List<WatchLogItem>,
+    val rules: List<ChannelRule>
 )
 
 private data class StatusSnapshot(
@@ -103,29 +105,74 @@ class MainViewModel @Inject constructor(
     private val _events = MutableSharedFlow<UiMessage>(extraBufferCapacity = 4)
     val events: SharedFlow<UiMessage> = _events.asSharedFlow()
 
+    val themeMode: StateFlow<AppThemeMode> = preferences.settingsFlow
+        .map { it.themeMode }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = AppThemeMode.SYSTEM
+        )
+
     private val todayStatsPairFlow = todayDateFlow.flatMapLatest { date ->
-        appDao.observeDailyStats(date).map { entity -> date to entity }
+        appDao.observeDailyStats(date)
+            .distinctUntilChanged()
+            .map { entity -> date to entity }
     }
+
+    private val mappedLogsFlow = appDao.observeRecentLogs(limit = 40)
+        .distinctUntilChanged()
+        .map { logEntities ->
+            logEntities.map { entity ->
+                WatchLogItem(
+                    id = entity.id,
+                    title = entity.title,
+                    channel = entity.channel,
+                    category = ContentCategory.fromRaw(entity.category),
+                    allowed = entity.allowed,
+                    reason = entity.reason,
+                    source = runCatching { ClassificationSource.valueOf(entity.source) }
+                        .getOrDefault(ClassificationSource.GEMINI_API),
+                    timestampMs = entity.timestampMs
+                )
+            }
+        }
+        .flowOn(Dispatchers.Default)
+
+    private val mappedRulesFlow = appDao.observeChannelRules()
+        .distinctUntilChanged()
+        .map { ruleEntities ->
+            ruleEntities.map { entity ->
+                ChannelRule(
+                    channelNormalized = entity.channelNormalized,
+                    displayName = entity.displayName,
+                    ruleType = runCatching { RuleType.valueOf(entity.ruleType) }
+                        .getOrDefault(RuleType.BLACKLIST),
+                    createdAtMs = entity.createdAtMs
+                )
+            }
+        }
+        .flowOn(Dispatchers.Default)
 
     private val dataFlow = combine(
         preferences.settingsFlow,
         todayStatsPairFlow,
-        appDao.observeRecentDailyStats(limit = 7),
-        appDao.observeRecentLogs(limit = 40),
-        appDao.observeChannelRules()
-    ) { settings, dateAndStats, weeklyStats, logEntities, ruleEntities ->
+        appDao.observeRecentDailyStats(limit = 7).distinctUntilChanged(),
+        mappedLogsFlow,
+        mappedRulesFlow
+    ) { settings, dateAndStats, weeklyStats, logs, rules ->
         DataSnapshot(
             settings = settings,
             currentDate = dateAndStats.first,
             statsEntity = dateAndStats.second,
             weeklyStats = weeklyStats,
-            logEntities = logEntities,
-            ruleEntities = ruleEntities
+            logs = logs,
+            rules = rules
         )
     }
 
     private val statusFlow = combine(
-        appDao.observeCacheSize(),
+        appDao.observeCacheSize().distinctUntilChanged(),
         isServiceEnabledFlow,
         isOverlayPermissionGrantedFlow,
         isNotificationListenerGrantedFlow,
@@ -155,37 +202,13 @@ class MainViewModel @Inject constructor(
             shortFormDailyLimitMinutes = data.settings.shortFormDailyLimitMinutes
         )
 
-        val logs = data.logEntities.map { entity ->
-            WatchLogItem(
-                id = entity.id,
-                title = entity.title,
-                channel = entity.channel,
-                category = ContentCategory.fromRaw(entity.category),
-                allowed = entity.allowed,
-                reason = entity.reason,
-                source = runCatching { ClassificationSource.valueOf(entity.source) }
-                    .getOrDefault(ClassificationSource.GEMINI_API),
-                timestampMs = entity.timestampMs
-            )
-        }
-
-        val rules = data.ruleEntities.map { entity ->
-            ChannelRule(
-                channelNormalized = entity.channelNormalized,
-                displayName = entity.displayName,
-                ruleType = runCatching { RuleType.valueOf(entity.ruleType) }
-                    .getOrDefault(RuleType.BLACKLIST),
-                createdAtMs = entity.createdAtMs
-            )
-        }
-
         MainUiState(
             isLoading = false,
             settings = data.settings,
             todayStats = watchStats,
             weeklyStats = data.weeklyStats,
-            recentLogs = logs,
-            channelRules = rules,
+            recentLogs = data.logs,
+            channelRules = data.rules,
             cacheCount = status.cacheCount,
             isServiceEnabled = status.serviceEnabled,
             isOverlayPermissionGranted = status.overlayGranted,

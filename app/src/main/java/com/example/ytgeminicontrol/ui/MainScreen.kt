@@ -24,7 +24,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -119,7 +121,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val LIMIT_OPTIONS = listOf(0, 60, 75, 90, 105, 120)
-private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val SYSTEM_ZONE_ID: ZoneId = ZoneId.systemDefault()
+private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(SYSTEM_ZONE_ID)
 
 private enum class MainTab(val titleRes: Int) {
     OVERVIEW(R.string.tab_overview),
@@ -150,6 +153,9 @@ fun MainScreen(
     val context = LocalContext.current
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+    val overviewListState = rememberLazyListState()
+    val rulesListState = rememberLazyListState()
+    val settingsListState = rememberLazyListState()
     var pendingProtectedAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pinError by remember { mutableStateOf<String?>(null) }
     var confirmationDialog by remember { mutableStateOf<ConfirmationDialogData?>(null) }
@@ -244,6 +250,7 @@ fun MainScreen(
 
             when (MainTab.entries[selectedTabIndex]) {
                 MainTab.OVERVIEW -> OverviewTab(
+                    listState = overviewListState,
                     state = state,
                     downloadState = downloadState,
                     onDownloadLocalMl = { viewModel.downloadLocalMlModel() },
@@ -261,6 +268,7 @@ fun MainScreen(
                 )
 
                 MainTab.RULES -> RulesTab(
+                    listState = rulesListState,
                     blockShorts = state.settings.blockShorts,
                     rules = state.channelRules,
                     onToggleBlockShorts = { enabled ->
@@ -291,6 +299,7 @@ fun MainScreen(
                 )
 
                 MainTab.SETTINGS -> SettingsTab(
+                    listState = settingsListState,
                     state = state,
                     downloadState = downloadState,
                     onRequirePin = ::runProtected,
@@ -557,6 +566,7 @@ private fun MinimalSegmentedTabs(
 
 @Composable
 private fun OverviewTab(
+    listState: LazyListState,
     state: MainUiState,
     downloadState: ModelDownloadState,
     onDownloadLocalMl: () -> Unit,
@@ -569,6 +579,7 @@ private fun OverviewTab(
     onQuickBlacklist: (String) -> Unit
 ) {
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -670,7 +681,11 @@ private fun OverviewTab(
                 }
             }
         } else {
-            items(state.recentLogs, key = { it.id }) { item ->
+            items(
+                items = state.recentLogs,
+                key = { it.id },
+                contentType = { "watch_log" }
+            ) { item ->
                 WatchLogCard(
                     item = item,
                     onWhitelist = onQuickWhitelist,
@@ -1039,8 +1054,10 @@ private fun FocusDashboardCard(
     val shortFormSeconds = stats.shortFormSeconds
     val todayTotal = regularSeconds + shortFormSeconds
 
-    val displayDays = remember(weeklyStats, stats) {
-        if (weeklyStats.isEmpty()) {
+    val displayDays = remember(expanded, weeklyStats, stats) {
+        if (!expanded) {
+            emptyList()
+        } else if (weeklyStats.isEmpty()) {
             listOf(
                 DailyWatchStatsEntity(
                     date = stats.date,
@@ -1055,9 +1072,13 @@ private fun FocusDashboardCard(
         }
     }
     val maxDaySeconds = remember(displayDays) {
-        displayDays
-            .maxOf { it.educationSeconds + it.entertainmentSeconds + it.shortFormSeconds }
-            .coerceAtLeast(60L)
+        if (displayDays.isEmpty()) {
+            60L
+        } else {
+            displayDays
+                .maxOf { it.educationSeconds + it.entertainmentSeconds + it.shortFormSeconds }
+                .coerceAtLeast(60L)
+        }
     }
 
     MinimalCard {
@@ -1399,10 +1420,10 @@ private fun WatchLogCard(
 
         if (item.channel.isNotBlank()) {
             Spacer(modifier = Modifier.height(10.dp))
-            FlowRow(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 SmallActionChip(
                     label = stringResource(R.string.chip_whitelist),
@@ -1421,6 +1442,7 @@ private fun WatchLogCard(
 
 @Composable
 private fun RulesTab(
+    listState: LazyListState,
     blockShorts: Boolean,
     rules: List<ChannelRule>,
     onToggleBlockShorts: (Boolean) -> Unit,
@@ -1432,6 +1454,7 @@ private fun RulesTab(
     val hasInput = channelInput.isNotBlank()
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -1579,7 +1602,11 @@ private fun RulesTab(
                 }
             }
         } else {
-            items(rules, key = { it.channelNormalized }) { rule ->
+            items(
+                items = rules,
+                key = { it.channelNormalized },
+                contentType = { "channel_rule" }
+            ) { rule ->
                 MinimalCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1734,6 +1761,7 @@ private fun LocalMlDownloadControls(
 
 @Composable
 private fun SettingsTab(
+    listState: LazyListState,
     state: MainUiState,
     downloadState: ModelDownloadState,
     onRequirePin: (() -> Unit) -> Unit,
@@ -1790,6 +1818,7 @@ private fun SettingsTab(
     val canClearKey = state.settings.hasApiKey || apiKeyInput.isNotEmpty()
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -2865,6 +2894,4 @@ private fun formatDuration(totalSeconds: Long): String {
 }
 
 private fun formatTime(timestampMs: Long): String =
-    Instant.ofEpochMilli(timestampMs)
-        .atZone(ZoneId.systemDefault())
-        .format(TIME_FORMATTER)
+    TIME_FORMATTER.format(Instant.ofEpochMilli(timestampMs))

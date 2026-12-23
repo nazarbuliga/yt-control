@@ -60,6 +60,11 @@ private data class ActiveSession(
     val pendingFlushSeconds: Long = 0L
 )
 
+private sealed interface ForegroundWindow {
+    data class NonYouTube(val packageName: String, val root: AccessibilityNodeInfo) : ForegroundWindow
+    data class YouTube(val root: AccessibilityNodeInfo) : ForegroundWindow
+}
+
 @AndroidEntryPoint
 class YouTubeAccessibilityService : AccessibilityService() {
 
@@ -121,6 +126,15 @@ class YouTubeAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var dismissedShortFormPlatform: ShortFormPlatform = ShortFormPlatform.NONE
+
+    @Volatile
+    private var lastLoggedTikTokAllowedMode: TikTokScreenMode? = null
+
+    @Volatile
+    private var cachedLocalizedTag: String? = null
+
+    @Volatile
+    private var cachedLocalizedContext: Context? = null
 
     private var pendingEmptyChannelTitle: String? = null
     private var pendingEmptyChannelAtMs: Long = 0L
@@ -279,92 +293,126 @@ class YouTubeAccessibilityService : AccessibilityService() {
 
         val today = handleMidnightRolloverIfNeeded()
 
-        // First inspect active foreground non-YouTube monitored apps (Settings, TikTok, Instagram).
-        // If none is active/focused, fall through to the existing YouTube window detection
-        // so YouTube foreground, split-screen, and PiP behavior stay completely intact.
-        val activeOther = findActiveNonYouTubeWindow()
-        if (activeOther != null) {
-            val (otherPkg, otherRoot) = activeOther
-            try {
-                val snapshots = try {
-                    ShortFormBlocker.collectSnapshots(otherRoot)
-                } catch (_: Exception) {
-                    emptyList()
-                }
+        // Single getWindows() IPC pass for active monitored non-YouTube apps and YouTube itself
+        // (supports foreground, split-screen, and PiP without scanning the window list twice).
+        val foregroundWindow = findForegroundWindow()
+        var preloadedYouTubeRoot: AccessibilityNodeInfo? = null
+        when (foregroundWindow) {
+            is ForegroundWindow.NonYouTube -> {
+                val otherPkg = foregroundWindow.packageName
+                val otherRoot = foregroundWindow.root
+                try {
+                    clearActiveSession(flushPending = true)
 
-                clearActiveSession(flushPending = true)
-
-                when {
-                    otherPkg == ShortFormBlocker.SETTINGS_PACKAGE -> {
-                        clearShortFormSession(flushPending = true)
-                        clearShortFormBlockedState()
-                        handleSettingsStrictMode(snapshots)
-                        return
-                    }
-                    ShortFormBlocker.isTikTokPackage(otherPkg) -> {
-                        val ttMode = ShortFormBlocker.classifyTikTokScreen(snapshots)
-                        val allowDmVideos = currentSettings.allowTikTokDmVideos
-                        val nowElapsed = SystemClock.elapsedRealtime()
-                        when (ttMode) {
-                            TikTokScreenMode.INBOX_OR_CHAT -> {
-                                tikTokDmSessionValidUntilMs = if (allowDmVideos) {
-                                    nowElapsed + TIKTOK_DM_SESSION_WINDOW_MS
-                                } else {
-                                    0L
-                                }
-                            }
-                            TikTokScreenMode.PROFILE -> Unit
-                            TikTokScreenMode.FEED -> {
-                                tikTokDmSessionValidUntilMs = 0L
-                            }
-                            TikTokScreenMode.SINGLE_VIDEO_OR_OTHER -> {
-                                if (allowDmVideos && nowElapsed < tikTokDmSessionValidUntilMs) {
-                                    tikTokDmSessionValidUntilMs = nowElapsed + TIKTOK_DM_SESSION_WINDOW_MS
-                                }
-                            }
-                        }
-
-                        if (ShortFormBlocker.shouldAllowTikTokScreen(
-                                mode = ttMode,
-                                nowElapsedMs = nowElapsed,
-                                dmSessionValidUntilMs = tikTokDmSessionValidUntilMs,
-                                allowDmVideos = allowDmVideos
-                            )
-                        ) {
+                    when {
+                        otherPkg == ShortFormBlocker.SETTINGS_PACKAGE -> {
                             clearShortFormSession(flushPending = true)
                             clearShortFormBlockedState()
-                            Log.d(TAG, "TikTok allowed in mode=$ttMode (DM/Inbox)")
+                            val settings = currentSettings
+                            if (ShortFormBlocker.shouldEnforceStrictMode(
+                                    settings,
+                                    System.currentTimeMillis(),
+                                    strictModeUnlockedUntilMs
+                                )
+                            ) {
+                                val snapshots = try {
+                                    ShortFormBlocker.collectSnapshots(otherRoot, includeSelectionState = false)
+                                } catch (_: Exception) {
+                                    emptyList()
+                                }
+                                handleSettingsStrictMode(snapshots)
+                            }
                             return
                         }
+                        ShortFormBlocker.isTikTokPackage(otherPkg) -> {
+                            val snapshots = try {
+                                ShortFormBlocker.collectSnapshots(otherRoot, includeSelectionState = true)
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+                            val ttMode = ShortFormBlocker.classifyTikTokScreen(snapshots)
+                            val allowDmVideos = currentSettings.allowTikTokDmVideos
+                            val nowElapsed = SystemClock.elapsedRealtime()
+                            when (ttMode) {
+                                TikTokScreenMode.INBOX_OR_CHAT -> {
+                                    tikTokDmSessionValidUntilMs = if (allowDmVideos) {
+                                        nowElapsed + TIKTOK_DM_SESSION_WINDOW_MS
+                                    } else {
+                                        0L
+                                    }
+                                }
+                                TikTokScreenMode.PROFILE -> Unit
+                                TikTokScreenMode.FEED -> {
+                                    tikTokDmSessionValidUntilMs = 0L
+                                }
+                                TikTokScreenMode.SINGLE_VIDEO_OR_OTHER -> {
+                                    if (allowDmVideos && nowElapsed < tikTokDmSessionValidUntilMs) {
+                                        tikTokDmSessionValidUntilMs = nowElapsed + TIKTOK_DM_SESSION_WINDOW_MS
+                                    }
+                                }
+                            }
 
-                        handleShortFormWindow(ShortFormPlatform.TIKTOK, today, otherRoot)
-                        return
-                    }
-                    otherPkg == ShortFormBlocker.INSTAGRAM_PACKAGE -> {
-                        if (ShortFormBlocker.isInstagramReels(snapshots)) {
-                            handleShortFormWindow(ShortFormPlatform.INSTAGRAM_REELS, today, otherRoot)
-                        } else {
-                            clearShortFormSession(flushPending = true)
-                            clearShortFormBlockedState()
+                            if (ShortFormBlocker.shouldAllowTikTokScreen(
+                                    mode = ttMode,
+                                    nowElapsedMs = nowElapsed,
+                                    dmSessionValidUntilMs = tikTokDmSessionValidUntilMs,
+                                    allowDmVideos = allowDmVideos
+                                )
+                            ) {
+                                clearShortFormSession(flushPending = true)
+                                clearShortFormBlockedState()
+                                if (lastLoggedTikTokAllowedMode != ttMode) {
+                                    lastLoggedTikTokAllowedMode = ttMode
+                                    Log.d(TAG, "TikTok allowed in mode=$ttMode (DM/Inbox)")
+                                }
+                                return
+                            }
+
+                            lastLoggedTikTokAllowedMode = null
+                            handleShortFormWindow(ShortFormPlatform.TIKTOK, today, otherRoot)
+                            return
                         }
-                        return
+                        otherPkg == ShortFormBlocker.INSTAGRAM_PACKAGE -> {
+                            lastLoggedTikTokAllowedMode = null
+                            val snapshots = try {
+                                ShortFormBlocker.collectSnapshots(otherRoot, includeSelectionState = false)
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+                            if (ShortFormBlocker.isInstagramReels(snapshots)) {
+                                handleShortFormWindow(ShortFormPlatform.INSTAGRAM_REELS, today, otherRoot)
+                            } else {
+                                clearShortFormSession(flushPending = true)
+                                clearShortFormBlockedState()
+                            }
+                            return
+                        }
                     }
+                } finally {
+                    nodeFinder.safeRecycle(otherRoot)
                 }
-            } finally {
-                nodeFinder.safeRecycle(otherRoot)
+            }
+            is ForegroundWindow.YouTube -> {
+                lastLoggedTikTokAllowedMode = null
+                preloadedYouTubeRoot = foregroundWindow.root
+            }
+            null -> {
+                lastLoggedTikTokAllowedMode = null
             }
         }
 
         // If a normal blocking overlay is already visible and no other monitored app (Settings/TikTok/Instagram)
         // has taken foreground, leave the overlay untouched so it never flickers or auto-hides over Home.
         if (blockOverlayManager.isShowing) {
+            if (preloadedYouTubeRoot != null) {
+                nodeFinder.safeRecycle(preloadedYouTubeRoot)
+            }
             return
         }
 
-        val root = findYouTubeWindowRoot()
+        val root = preloadedYouTubeRoot
         if (root == null) {
-            val windowCount = runCatching { windows?.size ?: -1 }.getOrDefault(-1)
-            Log.d(TAG, "inspectCurrentWindow: no YouTube window root (windows=$windowCount)")
+            Log.d(TAG, "inspectCurrentWindow: no YouTube window root")
             clearBlockedState()
             clearActiveSession(flushPending = true)
             clearShortFormSession(flushPending = true)
@@ -1416,9 +1464,17 @@ class YouTubeAccessibilityService : AccessibilityService() {
             }.getOrDefault("")
         }
         val ctx = if (tag.isNotBlank()) {
-            val config = Configuration(resources.configuration)
-            config.setLocale(Locale.forLanguageTag(tag))
-            createConfigurationContext(config)
+            val cachedCtx = cachedLocalizedContext
+            if (cachedCtx != null && cachedLocalizedTag == tag) {
+                cachedCtx
+            } else {
+                val config = Configuration(resources.configuration)
+                config.setLocale(Locale.forLanguageTag(tag))
+                createConfigurationContext(config).also {
+                    cachedLocalizedTag = tag
+                    cachedLocalizedContext = it
+                }
+            }
         } else {
             this
         }
@@ -1436,6 +1492,70 @@ class YouTubeAccessibilityService : AccessibilityService() {
         val root = findYouTubeWindowRoot() ?: return false
         nodeFinder.safeRecycle(root)
         return true
+    }
+
+    /**
+     * Scans interactive windows once via [AccessibilityService.getWindows] to locate either an
+     * active monitored non-YouTube window (`Settings`, `TikTok`, `Instagram`) or a YouTube window
+     * (foreground, split-screen, or PiP). Caller owns the returned root node and must recycle it.
+     */
+    private fun findForegroundWindow(): ForegroundWindow? {
+        val interactiveWindows = runCatching { windows }.getOrNull().orEmpty()
+        var fallbackOther: Pair<String, AccessibilityNodeInfo>? = null
+        var primaryYouTube: AccessibilityNodeInfo? = null
+        var fallbackYouTube: AccessibilityNodeInfo? = null
+
+        for (window in interactiveWindows) {
+            val isPrimary = window.isActive || window.isFocused
+            val isAppWindow = window.type == AccessibilityWindowInfo.TYPE_APPLICATION
+            val shouldInspect = isPrimary || (blockOverlayManager.isShowing && isAppWindow) || primaryYouTube == null
+            val root = if (shouldInspect) runCatching { window.root }.getOrNull() else null
+            val pkg = root?.packageName?.toString()
+
+            if (root != null && pkg != null && pkg != packageName) {
+                when {
+                    pkg == YOUTUBE_PACKAGE -> {
+                        if (isPrimary) {
+                            if (primaryYouTube != null) nodeFinder.safeRecycle(primaryYouTube)
+                            primaryYouTube = root
+                        } else if (fallbackYouTube == null) {
+                            fallbackYouTube = root
+                        } else {
+                            nodeFinder.safeRecycle(root)
+                        }
+                    }
+                    ShortFormBlocker.isMonitoredPackage(pkg) -> {
+                        if (isPrimary) {
+                            fallbackOther?.second?.let { nodeFinder.safeRecycle(it) }
+                            if (primaryYouTube != null) nodeFinder.safeRecycle(primaryYouTube)
+                            if (fallbackYouTube != null) nodeFinder.safeRecycle(fallbackYouTube)
+                            safeRecycleWindow(window)
+                            return ForegroundWindow.NonYouTube(pkg, root)
+                        }
+                        if (blockOverlayManager.isShowing && isAppWindow && fallbackOther == null) {
+                            fallbackOther = pkg to root
+                        } else {
+                            nodeFinder.safeRecycle(root)
+                        }
+                    }
+                    else -> nodeFinder.safeRecycle(root)
+                }
+            } else if (root != null) {
+                nodeFinder.safeRecycle(root)
+            }
+            safeRecycleWindow(window)
+        }
+
+        if (fallbackOther != null) {
+            if (primaryYouTube != null) nodeFinder.safeRecycle(primaryYouTube)
+            if (fallbackYouTube != null) nodeFinder.safeRecycle(fallbackYouTube)
+            return ForegroundWindow.NonYouTube(fallbackOther.first, fallbackOther.second)
+        }
+        val ytRoot = primaryYouTube ?: fallbackYouTube
+        if (primaryYouTube != null && fallbackYouTube != null) {
+            nodeFinder.safeRecycle(fallbackYouTube)
+        }
+        return ytRoot?.let { ForegroundWindow.YouTube(it) }
     }
 
     /**

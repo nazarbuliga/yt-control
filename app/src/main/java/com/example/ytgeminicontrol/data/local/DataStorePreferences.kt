@@ -14,9 +14,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.example.ytgeminicontrol.domain.model.AiProvider
 import com.example.ytgeminicontrol.domain.model.AppSettings
 import com.example.ytgeminicontrol.domain.model.AppThemeMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import java.io.IOException
@@ -25,6 +28,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -37,6 +41,10 @@ class DataStorePreferences @Inject constructor(
     private val dataStore: DataStore<Preferences>
 ) {
     private val cryptoLock = Any()
+    private val legacyMigrationChecked = AtomicBoolean(false)
+    private val decryptedKeyCache = HashMap<String, String>(8)
+    @Volatile
+    private var cachedSecretKey: SecretKey? = null
 
     private val safePreferencesFlow: Flow<Preferences> = dataStore.data
         .catch { exception ->
@@ -83,6 +91,8 @@ class DataStorePreferences @Inject constructor(
                 allowTikTokDmVideos = prefs[KEY_ALLOW_TIKTOK_DM_VIDEOS] ?: true
             )
         }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
 
     suspend fun getSettingsSnapshot(): AppSettings = settingsFlow.first()
 
@@ -253,6 +263,7 @@ class DataStorePreferences @Inject constructor(
     }
 
     private suspend fun migrateLegacyApiKeyIfNeeded() {
+        if (!legacyMigrationChecked.compareAndSet(false, true)) return
         runCatching {
             val current = safePreferencesFlow.first()[KEY_API_KEY]?.trim().orEmpty()
             if (current.isNotEmpty() && !current.startsWith(ENCRYPTED_PREFIX)) {
@@ -292,33 +303,42 @@ class DataStorePreferences @Inject constructor(
         val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
         val ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP)
         val cipherB64 = Base64.encodeToString(cipherBytes, Base64.NO_WRAP)
-        return "$ENCRYPTED_PREFIX$ivB64:$cipherB64"
+        val encoded = "$ENCRYPTED_PREFIX$ivB64:$cipherB64"
+        decryptedKeyCache[encoded] = plainText
+        return encoded
     }
 
     private fun decryptApiKey(encoded: String): String = synchronized(cryptoLock) {
+        decryptedKeyCache[encoded]?.let { return it }
         return try {
             val payload = encoded.removePrefix(ENCRYPTED_PREFIX)
             val parts = payload.split(':', limit = 2)
             if (parts.size != 2) return ""
             val iv = Base64.decode(parts[0], Base64.NO_WRAP)
             val cipherBytes = Base64.decode(parts[1], Base64.NO_WRAP)
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            val entry = keyStore.getEntry(KEYSTORE_ALIAS, null) as? KeyStore.SecretKeyEntry
-                ?: return ""
+            val secretKey = getExistingSecretKey() ?: return ""
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, entry.secretKey, GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
-            String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+            cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
+            val plainText = String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+            decryptedKeyCache[encoded] = plainText
+            plainText
         } catch (_: Exception) {
+            cachedSecretKey = null
             ""
         }
     }
 
-    private fun getOrCreateSecretKey(): SecretKey {
+    private fun getExistingSecretKey(): SecretKey? {
+        cachedSecretKey?.let { return it }
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existingEntry = keyStore.getEntry(KEYSTORE_ALIAS, null) as? KeyStore.SecretKeyEntry
-        if (existingEntry != null) {
-            return existingEntry.secretKey
-        }
+            ?: return null
+        cachedSecretKey = existingEntry.secretKey
+        return existingEntry.secretKey
+    }
+
+    private fun getOrCreateSecretKey(): SecretKey {
+        getExistingSecretKey()?.let { return it }
         val keyGenerator = KeyGenerator.getInstance(
             KeyProperties.KEY_ALGORITHM_AES,
             ANDROID_KEYSTORE
@@ -332,10 +352,12 @@ class DataStorePreferences @Inject constructor(
             .setKeySize(AES_KEY_SIZE_BITS)
             .build()
         keyGenerator.init(spec)
-        return keyGenerator.generateKey()
+        return keyGenerator.generateKey().also { cachedSecretKey = it }
     }
 
     private fun deleteSecretKey() {
+        cachedSecretKey = null
+        decryptedKeyCache.clear()
         runCatching {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             if (keyStore.containsAlias(KEYSTORE_ALIAS)) {

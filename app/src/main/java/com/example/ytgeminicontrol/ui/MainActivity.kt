@@ -54,8 +54,8 @@ class MainActivity : AppCompatActivity() {
         )
 
         setContent {
-            val state by viewModel.uiState.collectAsStateWithLifecycle()
-            val darkTheme = resolveIsDarkTheme(state.settings.themeMode)
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            val darkTheme = resolveIsDarkTheme(themeMode)
 
             LaunchedEffect(darkTheme) {
                 val style = if (darkTheme) {

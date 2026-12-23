@@ -233,25 +233,31 @@ object ShortFormBlocker {
         viewIdHints: List<String> = emptyList()
     ): Boolean {
         if (rootNode == null) return false
-        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>(48)
-        queue.addLast(rootNode to 0)
+        val nodeQueue = ArrayDeque<AccessibilityNodeInfo>(48)
+        val depthQueue = ArrayDeque<Int>(48)
+        nodeQueue.addLast(rootNode)
+        depthQueue.addLast(0)
         var visited = 0
         var targetNode: AccessibilityNodeInfo? = null
 
-        while (queue.isNotEmpty() && visited < MAX_NODES) {
-            val (node, depth) = queue.removeFirst()
+        while (nodeQueue.isNotEmpty() && visited < MAX_NODES) {
+            val node = nodeQueue.removeFirst()
+            val depth = depthQueue.removeFirst()
             val isRoot = (node === rootNode)
             visited++
 
             val visible = runCatching { node.isVisibleToUser }.getOrDefault(true)
             if (visible) {
-                val text = node.text?.toString()?.trim().orEmpty()
-                val desc = node.contentDescription?.toString()?.trim().orEmpty()
-                val viewId = node.viewIdResourceName?.substringAfterLast('/').orEmpty()
+                val rawText = node.text
+                val text = if (rawText.isNullOrEmpty()) "" else rawText.toString().trim()
+                val rawDesc = node.contentDescription
+                val desc = if (rawDesc.isNullOrEmpty()) "" else rawDesc.toString().trim()
+                val rawViewId = if (viewIdHints.isNotEmpty()) node.viewIdResourceName else null
+                val viewId = if (rawViewId.isNullOrEmpty()) "" else rawViewId.substringAfterLast('/')
 
-                val matchesId = viewIdHints.isNotEmpty() &&
+                val matchesId = viewIdHints.isNotEmpty() && viewId.isNotEmpty() &&
                     viewIdHints.any { viewId.equals(it, ignoreCase = true) || viewId.contains(it, ignoreCase = true) }
-                val matchesLabel = labels.any { lbl ->
+                val matchesLabel = (text.isNotEmpty() || desc.isNotEmpty()) && labels.any { lbl ->
                     text.equals(lbl, ignoreCase = true) || desc.equals(lbl, ignoreCase = true)
                 }
 
@@ -264,8 +270,9 @@ object ShortFormBlocker {
                     val childCount = node.childCount.coerceAtMost(MAX_CHILDREN_PER_NODE)
                     for (i in 0 until childCount) {
                         val child = node.getChild(i) ?: continue
-                        if (visited + queue.size < MAX_NODES) {
-                            queue.addLast(child to (depth + 1))
+                        if (visited + nodeQueue.size < MAX_NODES) {
+                            nodeQueue.addLast(child)
+                            depthQueue.addLast(depth + 1)
                         } else {
                             safeRecycle(child)
                         }
@@ -278,8 +285,8 @@ object ShortFormBlocker {
             }
         }
 
-        while (queue.isNotEmpty()) {
-            val (remaining, _) = queue.removeFirst()
+        while (nodeQueue.isNotEmpty()) {
+            val remaining = nodeQueue.removeFirst()
             if (remaining !== rootNode) {
                 safeRecycle(remaining)
             }
@@ -417,31 +424,45 @@ object ShortFormBlocker {
      * Safely collects a bounded BFS snapshot of visible accessibility nodes.
      * Does not recycle [rootNode]; recycles all fetched child nodes on API < 34.
      */
-    fun collectSnapshots(rootNode: AccessibilityNodeInfo?): List<NodeSnapshot> {
+    fun collectSnapshots(
+        rootNode: AccessibilityNodeInfo?,
+        includeSelectionState: Boolean = false
+    ): List<NodeSnapshot> {
         if (rootNode == null) return emptyList()
         val result = ArrayList<NodeSnapshot>(48)
-        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>(48)
-        queue.addLast(rootNode to 0)
+        val nodeQueue = ArrayDeque<AccessibilityNodeInfo>(48)
+        val depthQueue = ArrayDeque<Int>(48)
+        nodeQueue.addLast(rootNode)
+        depthQueue.addLast(0)
         var visited = 0
 
-        while (queue.isNotEmpty() && visited < MAX_NODES) {
-            val (node, depth) = queue.removeFirst()
+        while (nodeQueue.isNotEmpty() && visited < MAX_NODES) {
+            val node = nodeQueue.removeFirst()
+            val depth = depthQueue.removeFirst()
             val isRoot = (node === rootNode)
             visited++
 
             val visible = runCatching { node.isVisibleToUser }.getOrDefault(true)
             if (visible) {
-                val text = node.text?.toString()?.trim().orEmpty()
-                val desc = node.contentDescription?.toString()?.trim().orEmpty()
-                val viewId = node.viewIdResourceName?.substringAfterLast('/').orEmpty()
-                val className = node.className?.toString()?.substringAfterLast('.').orEmpty()
+                val rawText = node.text
+                val text = if (rawText.isNullOrEmpty()) "" else rawText.toString().trim()
+                val rawDesc = node.contentDescription
+                val desc = if (rawDesc.isNullOrEmpty()) "" else rawDesc.toString().trim()
+                val rawViewId = node.viewIdResourceName
+                val viewId = if (rawViewId.isNullOrEmpty()) "" else rawViewId.substringAfterLast('/')
 
                 if (text.isNotEmpty() || desc.isNotEmpty() || viewId.isNotEmpty()) {
-                    val isSelected = runCatching { node.isSelected }.getOrDefault(false)
+                    val rawClass = node.className
+                    val className = if (rawClass.isNullOrEmpty()) "" else rawClass.toString().substringAfterLast('.')
+                    val isSelected = if (includeSelectionState) {
+                        runCatching { node.isSelected }.getOrDefault(false)
+                    } else {
+                        false
+                    }
                     result.add(
                         NodeSnapshot(
-                            text = text.take(MAX_TEXT_LENGTH),
-                            contentDescription = desc.take(MAX_TEXT_LENGTH),
+                            text = if (text.length > MAX_TEXT_LENGTH) text.take(MAX_TEXT_LENGTH) else text,
+                            contentDescription = if (desc.length > MAX_TEXT_LENGTH) desc.take(MAX_TEXT_LENGTH) else desc,
                             viewId = viewId,
                             className = className,
                             depth = depth,
@@ -454,8 +475,9 @@ object ShortFormBlocker {
                     val childCount = node.childCount.coerceAtMost(MAX_CHILDREN_PER_NODE)
                     for (i in 0 until childCount) {
                         val child = node.getChild(i) ?: continue
-                        if (visited + queue.size < MAX_NODES) {
-                            queue.addLast(child to (depth + 1))
+                        if (visited + nodeQueue.size < MAX_NODES) {
+                            nodeQueue.addLast(child)
+                            depthQueue.addLast(depth + 1)
                         } else {
                             safeRecycle(child)
                         }
@@ -468,8 +490,8 @@ object ShortFormBlocker {
             }
         }
 
-        while (queue.isNotEmpty()) {
-            val (remaining, _) = queue.removeFirst()
+        while (nodeQueue.isNotEmpty()) {
+            val remaining = nodeQueue.removeFirst()
             if (remaining !== rootNode) {
                 safeRecycle(remaining)
             }

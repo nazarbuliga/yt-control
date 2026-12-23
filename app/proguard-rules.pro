@@ -21,6 +21,17 @@
 -keepclasseswithmembers class com.example.ytgeminicontrol.domain.parser.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class com.example.ytgeminicontrol.ml.**$$serializer { *; }
+-keepclassmembers class com.example.ytgeminicontrol.ml.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.example.ytgeminicontrol.ml.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# ONNX Runtime JNI
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
 
 # Retrofit / OkHttp
 -dontwarn retrofit2.**
