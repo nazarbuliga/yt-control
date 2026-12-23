@@ -290,6 +290,12 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    fun setAllowTikTokDmVideos(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setAllowTikTokDmVideos(enabled)
+        }
+    }
+
     fun downloadLocalMlModel() {
         viewModelScope.launch {
             val ok = localModelDownloader.downloadAll()

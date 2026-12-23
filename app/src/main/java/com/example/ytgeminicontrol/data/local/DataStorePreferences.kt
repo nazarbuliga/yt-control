@@ -79,7 +79,8 @@ class DataStorePreferences @Inject constructor(
                         AppSettings.MIN_SHORT_FORM_DAILY_LIMIT_MINUTES,
                         AppSettings.MAX_SHORT_FORM_DAILY_LIMIT_MINUTES
                     ),
-                shortFormLimitLockedUntilMs = prefs[KEY_SHORT_FORM_LIMIT_LOCKED_UNTIL_MS] ?: 0L
+                shortFormLimitLockedUntilMs = prefs[KEY_SHORT_FORM_LIMIT_LOCKED_UNTIL_MS] ?: 0L,
+                allowTikTokDmVideos = prefs[KEY_ALLOW_TIKTOK_DM_VIDEOS] ?: true
             )
         }
 
@@ -192,6 +193,12 @@ class DataStorePreferences @Inject constructor(
     suspend fun setBlockShorts(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_BLOCK_SHORTS] = enabled
+        }
+    }
+
+    suspend fun setAllowTikTokDmVideos(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_ALLOW_TIKTOK_DM_VIDEOS] = enabled
         }
     }
 
@@ -376,5 +383,6 @@ class DataStorePreferences @Inject constructor(
         val KEY_SHORT_FORM_LIMIT_LOCKED_UNTIL_MS = longPreferencesKey("short_form_limit_locked_until_ms")
         val KEY_LAST_MAIN_REMINDER_DATE = stringPreferencesKey("last_main_reminder_date")
         val KEY_LAST_SHORT_FORM_REMINDER_DATE = stringPreferencesKey("last_short_form_reminder_date")
+        val KEY_ALLOW_TIKTOK_DM_VIDEOS = booleanPreferencesKey("allow_tiktok_dm_videos")
     }
 }

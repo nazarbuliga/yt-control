@@ -224,6 +224,8 @@
     <string name="dialog_short_form_lock_msg">Встановити ліміт коротких відео на %1$s? Протягом 24 годин це налаштування не можна буде змінити.</string>
     <string name="msg_short_form_limit_updated">Ліміт коротких відео оновлено: %1$d хв</string>
     <string name="msg_short_form_limit_locked">Ліміт коротких відео заблоковано на 24 години</string>
+    <string name="settings_tiktok_dm_title">Дозволити відео з повідомлень у TikTok</string>
+    <string name="settings_tiktok_dm_desc">Можна відкривати Вхідні, Профіль і переглядати відео, які вам надіслали в повідомленнях, навіть коли стрічка заблокована.</string>
 
     <!-- Export cache CSV -->
     <string name="settings_export_csv_btn">Експорт кешу (CSV)</string>

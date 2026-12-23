@@ -220,6 +220,8 @@
     <string name="dialog_short_form_lock_msg">Are you sure you want to set the short-form limit to %1$s? This setting cannot be changed for 24 hours.</string>
     <string name="msg_short_form_limit_updated">Short-form limit updated: %1$d min</string>
     <string name="msg_short_form_limit_locked">Short-form limit is locked for 24 hours</string>
+    <string name="settings_tiktok_dm_title">Allow videos from TikTok messages</string>
+    <string name="settings_tiktok_dm_desc">You can open Inbox, Profile, and watch videos sent to you in TikTok DMs even when the feed is blocked.</string>
 
     <!-- Export cache CSV -->
     <string name="settings_export_csv_btn">Export cache (CSV)</string>

@@ -214,11 +214,12 @@ object ShortFormBlocker {
     fun shouldAllowTikTokScreen(
         mode: TikTokScreenMode,
         nowElapsedMs: Long,
-        dmSessionValidUntilMs: Long
+        dmSessionValidUntilMs: Long,
+        allowDmVideos: Boolean = true
     ): Boolean = when (mode) {
         TikTokScreenMode.INBOX_OR_CHAT,
         TikTokScreenMode.PROFILE -> true
-        TikTokScreenMode.SINGLE_VIDEO_OR_OTHER -> nowElapsedMs < dmSessionValidUntilMs
+        TikTokScreenMode.SINGLE_VIDEO_OR_OTHER -> allowDmVideos && nowElapsedMs < dmSessionValidUntilMs
         TikTokScreenMode.FEED -> false
     }
 

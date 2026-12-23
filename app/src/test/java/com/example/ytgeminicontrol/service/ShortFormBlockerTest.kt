@@ -249,7 +249,8 @@ class ShortFormBlockerTest {
 
         // DM shared video allowed only when user came from Inbox/Chat, whereas Feed is always blocked
         assertTrue(ShortFormBlocker.shouldAllowTikTokScreen(TikTokScreenMode.INBOX_OR_CHAT, nowElapsedMs = 1_000L, dmSessionValidUntilMs = 0L))
-        assertTrue(ShortFormBlocker.shouldAllowTikTokScreen(TikTokScreenMode.SINGLE_VIDEO_OR_OTHER, nowElapsedMs = 1_000L, dmSessionValidUntilMs = 60_000L))
+        assertTrue(ShortFormBlocker.shouldAllowTikTokScreen(TikTokScreenMode.SINGLE_VIDEO_OR_OTHER, nowElapsedMs = 1_000L, dmSessionValidUntilMs = 60_000L, allowDmVideos = true))
+        assertFalse(ShortFormBlocker.shouldAllowTikTokScreen(TikTokScreenMode.SINGLE_VIDEO_OR_OTHER, nowElapsedMs = 1_000L, dmSessionValidUntilMs = 60_000L, allowDmVideos = false))
         assertFalse(ShortFormBlocker.shouldAllowTikTokScreen(TikTokScreenMode.SINGLE_VIDEO_OR_OTHER, nowElapsedMs = 1_000L, dmSessionValidUntilMs = 0L))
         assertFalse(ShortFormBlocker.shouldAllowTikTokScreen(TikTokScreenMode.FEED, nowElapsedMs = 1_000L, dmSessionValidUntilMs = 60_000L))
     }

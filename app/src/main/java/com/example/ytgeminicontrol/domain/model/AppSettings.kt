@@ -78,7 +78,8 @@ data class AppSettings(
     val limitLockedUntilMs: Long = 0L,
     val useLocalMlClassifier: Boolean = false,
     val shortFormDailyLimitMinutes: Int = DEFAULT_SHORT_FORM_DAILY_LIMIT_MINUTES,
-    val shortFormLimitLockedUntilMs: Long = 0L
+    val shortFormLimitLockedUntilMs: Long = 0L,
+    val allowTikTokDmVideos: Boolean = true
 ) {
     fun activeApiKey(): String = apiKeys[aiProvider]?.takeIf { it.isNotBlank() } ?: apiKey
 

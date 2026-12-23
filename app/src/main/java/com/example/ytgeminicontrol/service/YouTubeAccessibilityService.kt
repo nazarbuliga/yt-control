@@ -303,23 +303,34 @@ class YouTubeAccessibilityService : AccessibilityService() {
                     }
                     ShortFormBlocker.isTikTokPackage(otherPkg) -> {
                         val ttMode = ShortFormBlocker.classifyTikTokScreen(snapshots)
+                        val allowDmVideos = currentSettings.allowTikTokDmVideos
                         val nowElapsed = SystemClock.elapsedRealtime()
                         when (ttMode) {
                             TikTokScreenMode.INBOX_OR_CHAT -> {
-                                tikTokDmSessionValidUntilMs = nowElapsed + TIKTOK_DM_SESSION_WINDOW_MS
+                                tikTokDmSessionValidUntilMs = if (allowDmVideos) {
+                                    nowElapsed + TIKTOK_DM_SESSION_WINDOW_MS
+                                } else {
+                                    0L
+                                }
                             }
                             TikTokScreenMode.PROFILE -> Unit
                             TikTokScreenMode.FEED -> {
                                 tikTokDmSessionValidUntilMs = 0L
                             }
                             TikTokScreenMode.SINGLE_VIDEO_OR_OTHER -> {
-                                if (nowElapsed < tikTokDmSessionValidUntilMs) {
+                                if (allowDmVideos && nowElapsed < tikTokDmSessionValidUntilMs) {
                                     tikTokDmSessionValidUntilMs = nowElapsed + TIKTOK_DM_SESSION_WINDOW_MS
                                 }
                             }
                         }
 
-                        if (ShortFormBlocker.shouldAllowTikTokScreen(ttMode, nowElapsed, tikTokDmSessionValidUntilMs)) {
+                        if (ShortFormBlocker.shouldAllowTikTokScreen(
+                                mode = ttMode,
+                                nowElapsedMs = nowElapsed,
+                                dmSessionValidUntilMs = tikTokDmSessionValidUntilMs,
+                                allowDmVideos = allowDmVideos
+                            )
+                        ) {
                             clearShortFormSession(flushPending = true)
                             clearShortFormBlockedState()
                             Log.d(TAG, "TikTok allowed in mode=$ttMode (DM/Inbox)")

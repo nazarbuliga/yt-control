@@ -361,6 +361,9 @@ fun MainScreen(
                             }
                         )
                     },
+                    onToggleAllowTikTokDmVideos = { enabled ->
+                        viewModel.setAllowTikTokDmVideos(enabled)
+                    },
                     onExportCacheCsv = {
                         if (state.cacheCount == 0) {
                             scope.launch {
@@ -1745,6 +1748,7 @@ private fun SettingsTab(
     onRequestClearApiKey: (() -> Unit) -> Unit,
     onSelectLimit: (Int) -> Unit,
     onSelectShortFormLimit: (Int) -> Unit,
+    onToggleAllowTikTokDmVideos: (Boolean) -> Unit,
     onExportCacheCsv: () -> Unit,
     onSavePin: (String) -> Unit,
     onClearPin: () -> Unit,
@@ -2210,7 +2214,9 @@ private fun SettingsTab(
             ShortFormLimitCard(
                 currentLimitMinutes = state.settings.shortFormDailyLimitMinutes,
                 lockedUntilMs = state.settings.shortFormLimitLockedUntilMs,
-                onSelectLimit = onSelectShortFormLimit
+                allowTikTokDmVideos = state.settings.allowTikTokDmVideos,
+                onSelectLimit = onSelectShortFormLimit,
+                onToggleAllowTikTokDmVideos = onToggleAllowTikTokDmVideos
             )
         }
 
@@ -2422,7 +2428,9 @@ private fun SettingsTab(
 private fun ShortFormLimitCard(
     currentLimitMinutes: Int,
     lockedUntilMs: Long,
-    onSelectLimit: (Int) -> Unit
+    allowTikTokDmVideos: Boolean,
+    onSelectLimit: (Int) -> Unit,
+    onToggleAllowTikTokDmVideos: (Boolean) -> Unit
 ) {
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(lockedUntilMs) {
@@ -2522,6 +2530,33 @@ private fun ShortFormLimitCard(
                     color = MinimalPalette.InkSecondary
                 )
             }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        HorizontalDivider(color = MinimalPalette.Border)
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.settings_tiktok_dm_title),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MinimalPalette.InkPrimary
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.settings_tiktok_dm_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MinimalPalette.InkSecondary
+                )
+            }
+            Switch(
+                checked = allowTikTokDmVideos,
+                onCheckedChange = onToggleAllowTikTokDmVideos
+            )
         }
     }
 }
