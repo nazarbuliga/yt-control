@@ -308,6 +308,7 @@ class YouTubeAccessibilityService : AccessibilityService() {
                             TikTokScreenMode.INBOX_OR_CHAT -> {
                                 tikTokDmSessionValidUntilMs = nowElapsed + TIKTOK_DM_SESSION_WINDOW_MS
                             }
+                            TikTokScreenMode.PROFILE -> Unit
                             TikTokScreenMode.FEED -> {
                                 tikTokDmSessionValidUntilMs = 0L
                             }

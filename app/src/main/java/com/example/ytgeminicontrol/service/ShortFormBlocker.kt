@@ -14,6 +14,7 @@ enum class ShortFormPlatform {
 enum class TikTokScreenMode {
     FEED,
     INBOX_OR_CHAT,
+    PROFILE,
     SINGLE_VIDEO_OR_OTHER
 }
 
@@ -112,6 +113,22 @@ object ShortFormBlocker {
         "dm_chat"
     )
 
+    private val TIKTOK_PROFILE_MARKERS: List<String> = listOf(
+        "редагувати профіль",
+        "edit profile",
+        "редактировать профиль",
+        "поділитися профілем",
+        "share profile",
+        "поделиться профилем",
+        "налаштування та конфіденційність",
+        "settings and privacy",
+        "настройки и конфиденциальность",
+        "tiktok studio",
+        "додати друзів",
+        "add friends",
+        "добавить друзей"
+    )
+
     private const val MAX_NODES = 180
     private const val MAX_DEPTH = 14
     private const val MAX_CHILDREN_PER_NODE = 32
@@ -121,7 +138,25 @@ object ShortFormBlocker {
         if (snapshots.isEmpty()) return TikTokScreenMode.FEED
         if (isTikTokFeedScreen(snapshots)) return TikTokScreenMode.FEED
         if (isTikTokInboxOrChat(snapshots)) return TikTokScreenMode.INBOX_OR_CHAT
+        if (isTikTokProfileScreen(snapshots)) return TikTokScreenMode.PROFILE
         return TikTokScreenMode.SINGLE_VIDEO_OR_OTHER
+    }
+
+    fun isTikTokProfileScreen(snapshots: List<NodeSnapshot>): Boolean {
+        for (node in snapshots) {
+            val id = node.viewId
+            val text = node.text
+            val desc = node.contentDescription
+            if (TIKTOK_PROFILE_MARKERS.any { m ->
+                    id.contains(m, ignoreCase = true) ||
+                        text.contains(m, ignoreCase = true) ||
+                        desc.contains(m, ignoreCase = true)
+                }
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     fun isTikTokFeedScreen(snapshots: List<NodeSnapshot>): Boolean {
@@ -160,7 +195,8 @@ object ShortFormBlocker {
         nowElapsedMs: Long,
         dmSessionValidUntilMs: Long
     ): Boolean = when (mode) {
-        TikTokScreenMode.INBOX_OR_CHAT -> true
+        TikTokScreenMode.INBOX_OR_CHAT,
+        TikTokScreenMode.PROFILE -> true
         TikTokScreenMode.SINGLE_VIDEO_OR_OTHER -> nowElapsedMs < dmSessionValidUntilMs
         TikTokScreenMode.FEED -> false
     }
