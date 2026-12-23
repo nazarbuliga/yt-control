@@ -1,15 +1,18 @@
 package com.example.ytgeminicontrol.domain.usecase
 
 import com.example.ytgeminicontrol.data.local.AppDao
+import com.example.ytgeminicontrol.data.local.DailyWatchStatsEntity
 import com.example.ytgeminicontrol.domain.model.AppSettings
 import com.example.ytgeminicontrol.domain.model.ClassificationSource
 import com.example.ytgeminicontrol.domain.model.ContentCategory
 import com.example.ytgeminicontrol.domain.model.ContentClassification
 import com.example.ytgeminicontrol.domain.model.WatchStats
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -162,5 +165,80 @@ class CheckDailyLimitUseCaseTest {
             settings = settings
         )
         assertEquals(LimitDecision.Allow, educationDecision)
+    }
+
+    @Test
+    fun `allows fail-open FALLBACK classification even in 0s daily limit mode`() {
+        val settings = AppSettings(dailyLimitMinutes = 0, blockShorts = false)
+        val stats = WatchStats(
+            date = "2026-12-21",
+            entertainmentSeconds = 0L,
+            dailyLimitMinutes = 0
+        )
+
+        val fallbackDecision = useCase.evaluate(
+            classification = ContentClassification(
+                allow = true,
+                category = ContentCategory.ENTERTAINMENT,
+                reason = "Мережева помилка (503)",
+                source = ClassificationSource.FALLBACK
+            ),
+            stats = stats,
+            settings = settings
+        )
+        assertEquals(LimitDecision.Allow, fallbackDecision)
+    }
+
+    @Test
+    fun `clamps excessive short-form tick delta and records to dao`() = runTest {
+        useCase.recordShortFormDuration(
+            rawDeltaSeconds = 500L,
+            date = "2026-12-21"
+        )
+
+        coVerify(exactly = 1) {
+            appDao.addShortFormSeconds(
+                date = "2026-12-21",
+                deltaSeconds = CheckDailyLimitUseCase.MAX_SINGLE_TICK_SECONDS
+            )
+        }
+    }
+
+    @Test
+    fun `getTodayStats populates short-form seconds and limit`() = runTest {
+        coEvery { appDao.getDailyStats("2026-12-21") } returns DailyWatchStatsEntity(
+            date = "2026-12-21",
+            educationSeconds = 120L,
+            entertainmentSeconds = 300L,
+            blockedCount = 2,
+            shortFormSeconds = 900L
+        )
+
+        val stats = useCase.getTodayStats(
+            dailyLimitMinutes = 60,
+            date = "2026-12-21",
+            shortFormDailyLimitMinutes = 30
+        )
+
+        assertEquals(900L, stats.shortFormSeconds)
+        assertEquals(30, stats.shortFormDailyLimitMinutes)
+        assertEquals(1800L, stats.shortFormDailyLimitSeconds)
+        assertEquals(900L, stats.remainingShortFormSeconds)
+        assertFalse(stats.isShortFormLimitExceeded)
+        assertEquals(0.5f, stats.shortFormProgressFraction, 0.001f)
+    }
+
+    @Test
+    fun `watch stats treats zero short-form limit as immediately exceeded`() {
+        val stats = WatchStats(
+            date = "2026-12-21",
+            shortFormSeconds = 0L,
+            shortFormDailyLimitMinutes = 0
+        )
+
+        assertEquals(0L, stats.shortFormDailyLimitSeconds)
+        assertEquals(0L, stats.remainingShortFormSeconds)
+        assertTrue(stats.isShortFormLimitExceeded)
+        assertEquals(1f, stats.shortFormProgressFraction, 0.001f)
     }
 }

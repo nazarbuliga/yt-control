@@ -240,4 +240,50 @@ class NodeFinderTest {
         assertEquals("Real Science Experiment Video", state.video.title)
         assertEquals("Mark Rober", state.video.channel)
     }
+
+    @Test
+    fun `returns NotWatching when inline feed player is active without watch_player`() {
+        val snapshots = listOf(
+            NodeSnapshot(text = "", contentDescription = "", viewId = "com.google.android.youtube:id/inline_player_container", className = "FrameLayout", depth = 2),
+            NodeSnapshot(text = "", contentDescription = "", viewId = "com.google.android.youtube:id/player_view", className = "FrameLayout", depth = 3),
+            NodeSnapshot(text = "", contentDescription = "0 хвилин 37 секунд з 19 хвилин 11 секунд", viewId = "com.google.android.youtube:id/inline_playback_time_bar", className = "View", depth = 3),
+            NodeSnapshot(text = "Містить пряму рекламу", contentDescription = "", viewId = "", className = "TextView", depth = 4),
+            NodeSnapshot(text = "Дописи", contentDescription = "", viewId = "", className = "TextView", depth = 4)
+        )
+
+        val state = nodeFinder.inspectFromSnapshots(snapshots)
+        assertEquals(WatchWindowState.NotWatching, state)
+    }
+
+    @Test
+    fun `ignores paid promotion badge and feed tab labels when extracting title`() {
+        val snapshots = listOf(
+            NodeSnapshot(text = "", contentDescription = "Пауза", viewId = "watch_player", className = "ImageView", depth = 2),
+            NodeSnapshot(text = "Містить пряму рекламу", contentDescription = "", viewId = "", className = "TextView", depth = 4),
+            NodeSnapshot(text = "Дописи", contentDescription = "", viewId = "", className = "TextView", depth = 4),
+            NodeSnapshot(text = "Вступ до квантової фізики", contentDescription = "", viewId = "", className = "TextView", depth = 4),
+            NodeSnapshot(text = "", contentDescription = "Науковий канал 120 тис. підписників", viewId = "", className = "ViewGroup", depth = 4)
+        )
+
+        val state = nodeFinder.inspectFromSnapshots(snapshots) as WatchWindowState.Watching
+        assertEquals("Вступ до квантової фізики", state.video.title)
+        assertEquals("Науковий канал", state.video.channel)
+    }
+
+    @Test
+    fun `returns NotWatching on feed cards ending with play video description`() {
+        val snapshots = listOf(
+            NodeSnapshot(
+                text = "",
+                contentDescription = "Огляд нового ноутбука – 15 хвилин – Макашенец - 100 тис. переглядів – відтворити відео",
+                viewId = "",
+                className = "ViewGroup",
+                depth = 3
+            ),
+            NodeSnapshot(text = "Найновіші відео", contentDescription = "", viewId = "", className = "TextView", depth = 4)
+        )
+
+        val state = nodeFinder.inspectFromSnapshots(snapshots)
+        assertEquals(WatchWindowState.NotWatching, state)
+    }
 }

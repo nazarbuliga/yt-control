@@ -36,12 +36,18 @@ interface AppDao {
     @Query("SELECT COUNT(*) FROM video_cache")
     fun observeCacheSize(): Flow<Int>
 
+    @Query("SELECT * FROM video_cache ORDER BY cachedAtMs DESC")
+    suspend fun getAllCachedVideos(): List<VideoCacheEntity>
+
     // --- Daily Watch Stats ---
     @Query("SELECT * FROM daily_watch_stats WHERE date = :date LIMIT 1")
     suspend fun getDailyStats(date: String): DailyWatchStatsEntity?
 
     @Query("SELECT * FROM daily_watch_stats WHERE date = :date LIMIT 1")
     fun observeDailyStats(date: String): Flow<DailyWatchStatsEntity?>
+
+    @Query("SELECT * FROM daily_watch_stats ORDER BY date DESC LIMIT :limit")
+    fun observeRecentDailyStats(limit: Int = 7): Flow<List<DailyWatchStatsEntity>>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertDailyStatsIfAbsent(entity: DailyWatchStatsEntity)
@@ -72,6 +78,22 @@ interface AppDao {
         """
     )
     suspend fun incrementBlockedCount(date: String)
+
+    @Query(
+        """
+        UPDATE daily_watch_stats
+        SET shortFormSeconds = shortFormSeconds + :deltaSeconds
+        WHERE date = :date
+        """
+    )
+    suspend fun incrementShortFormSeconds(date: String, deltaSeconds: Long)
+
+    @Transaction
+    suspend fun addShortFormSeconds(date: String, deltaSeconds: Long) {
+        if (deltaSeconds <= 0L) return
+        insertDailyStatsIfAbsent(DailyWatchStatsEntity(date = date))
+        incrementShortFormSeconds(date, deltaSeconds)
+    }
 
     @Transaction
     suspend fun addWatchSeconds(date: String, isEducation: Boolean, deltaSeconds: Long) {

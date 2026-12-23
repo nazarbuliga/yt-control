@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">FocusTube</string>
-    <string name="app_subtitle">Спокойный контроль YouTube с Gemini AI</string>
+    <string name="app_subtitle">Спокойный ИИ-контроль YouTube</string>
     <string name="accessibility_service_label">FocusTube YouTube Guard</string>
-    <string name="accessibility_service_description">Анализирует названия видео и каналы в YouTube с помощью Gemini AI для контроля дневного лимита развлекательного контента и блокировки Shorts.</string>
+    <string name="accessibility_service_description">Анализирует названия видео и каналы в YouTube с помощью ИИ для контроля дневного лимита развлекательного контента и блокировки Shorts.</string>
     <string name="notification_listener_label">FocusTube Метаданные медиа</string>
 
     <string name="tab_overview">Обзор</string>
@@ -27,12 +27,13 @@
     <!-- Overlay -->
     <string name="overlay_title">Доступ временно ограничен</string>
     <string name="overlay_dismiss">Понятно</string>
+    <string name="overlay_limit_exceeded_msg">Дневной лимит YouTube (%1$d мин) исчерпан. Сделайте перерыв до завтра.</string>
 
     <!-- Service status & onboarding -->
     <string name="service_active_title">Служба контроля активна</string>
     <string name="service_inactive_title">Требуется разрешение системы</string>
     <string name="service_desc_disabled">Включите FocusTube в системных настройках специальных возможностей.</string>
-    <string name="service_desc_no_key">Защита активна, но для анализа видео добавьте ключ Gemini.</string>
+    <string name="service_desc_no_key">Защита активна, но для анализа видео добавьте API-ключ ИИ.</string>
     <string name="service_desc_ready">YouTube автоматически контролируется с мгновенной локальной проверкой.</string>
     <string name="service_btn_add_key">Добавить API-ключ</string>
     <string name="service_btn_open_system_settings">Открыть системные настройки</string>
@@ -93,13 +94,24 @@
     <string name="theme_dark">Тёмная</string>
 
     <!-- Settings tab: API Key -->
-    <string name="settings_api_key_title">Ключ Gemini AI</string>
-    <string name="settings_api_key_desc">Хранится зашифрованным только на этом устройстве для анализа новых видео.</string>
-    <string name="settings_api_key_placeholder">Вставьте ключ Gemini API</string>
+    <string name="settings_api_key_title">ИИ-провайдер и API-ключ</string>
+    <string name="settings_api_key_desc">Ключи хранятся зашифрованными отдельно для каждого провайдера только на этом устройстве.</string>
+    <string name="settings_api_key_placeholder">Вставьте API-ключ</string>
+    <string name="settings_api_key_placeholder_provider">Вставьте %1$s API-ключ</string>
+    <string name="settings_ai_provider_label">ИИ-провайдер</string>
+    <string name="settings_custom_model_label">Модель (опционально)</string>
+    <string name="settings_custom_model_placeholder">По умолчанию: %1$s</string>
+
+    <!-- Settings tab: Local ML -->
+    <string name="settings_local_ml_title">Локальный ML-фильтр (офлайн)</string>
+    <string name="settings_local_ml_desc">Проверяет новые видео на устройстве перед запросом к ИИ API. Сомнительные случаи передаются в облачный ИИ.</string>
+    <string name="settings_local_ml_model_ready">Модель загружена</string>
+    <string name="settings_local_ml_model_missing">Файлы модели не найдены — работает облачный ИИ</string>
 
     <!-- Settings tab: Daily limit -->
     <string name="settings_limit_title">Дневной лимит развлечений (0 с – 2 ч)</string>
     <string name="settings_limit_desc">Обучающий контент и саморазвитие доступны без ограничений.</string>
+    <string name="settings_limit_locked_until">Изменение будет доступно через %1$s</string>
 
     <!-- Settings tab: PIN -->
     <string name="settings_pin_title">PIN-код (опционально)</string>
@@ -115,7 +127,7 @@
 
     <!-- Dialogs -->
     <string name="dialog_clear_key_title">Очистить API-ключ?</string>
-    <string name="dialog_clear_key_msg">Без ключа новые видео не смогут анализироваться через Gemini AI.</string>
+    <string name="dialog_clear_key_msg">Без ключа новые видео не смогут анализироваться через облачный ИИ.</string>
     <string name="dialog_clear_cache_title">Очистить сохранённые результаты?</string>
     <string name="dialog_clear_cache_msg">Повторно просмотренные видео придётся классифицировать заново.</string>
     <string name="dialog_clear_log_title">Очистить историю проверок?</string>
@@ -123,6 +135,8 @@
     <string name="dialog_pin_title">Введите PIN-код</string>
     <string name="dialog_pin_msg">Требуется подтверждение для изменения ограничений.</string>
     <string name="dialog_pin_error">Неверный PIN-код</string>
+    <string name="dialog_limit_lock_title">Заблокировать лимит на 24 часа?</string>
+    <string name="dialog_limit_lock_msg">Вы уверены, что хотите установить лимит на %1$s? В течение 24 часов эту настройку нельзя будет изменить.</string>
 
     <!-- Duration & formatting -->
     <string name="duration_zero_s">0 с</string>
@@ -134,8 +148,11 @@
     <string name="msg_api_key_cleared">API-ключ очищен</string>
     <string name="msg_api_key_saved">API-ключ сохранён на устройстве</string>
     <string name="msg_limit_updated">Дневной лимит обновлён: %1$d мин</string>
+    <string name="msg_limit_locked">Дневной лимит заблокирован на 24 часа</string>
     <string name="msg_shorts_enabled">Блокировка Shorts включена</string>
     <string name="msg_shorts_disabled">Блокировка Shorts выключена</string>
+    <string name="msg_local_ml_enabled">Локальный ML-фильтр включён</string>
+    <string name="msg_local_ml_disabled">Локальный ML-фильтр выключен</string>
     <string name="msg_pin_invalid">PIN-код должен содержать 4 цифры</string>
     <string name="msg_pin_enabled">PIN-защита активирована</string>
     <string name="msg_pin_disabled">PIN-защита выключена</string>
@@ -157,4 +174,60 @@
         <item quantity="many">%1$d проверенных видео</item>
         <item quantity="other">%1$d проверенного видео</item>
     </plurals>
+    <string name="local_ml_boost_title">Включить мгновенную защиту (0.1 с)</string>
+    <string name="local_ml_boost_desc">Проверяет видео прямо на телефоне: блокирует лишнее без задержек, работает без интернета и экономит ваш лимит ИИ.</string>
+    <string name="msg_model_saved">Модель сохранена</string>
+    <string name="local_ml_boost_cta">Включить мгновенную защиту (129 МБ)</string>
+    <string name="settings_local_ml_download_btn">Скачать и включить (129 МБ)</string>
+    <string name="settings_local_ml_update_weights_btn">Обновить базу фильтра</string>
+    <string name="local_ml_downloading_progress">Загрузка… %1$d%% (%2$.1f / %3$.1f МБ)</string>
+    <string name="local_ml_download_error">Ошибка загрузки: %1$s</string>
+    <string name="local_ml_retry_btn">Повторить загрузку</string>
+    <string name="msg_local_ml_downloaded">Мгновенный офлайн-фильтр скачан и включён</string>
+    <string name="msg_local_ml_weights_updated">База фильтра обновлена</string>
+    <string name="moderation_passed">Прошло модерацию</string>
+    <string name="moderation_failed">Не прошло модерацию</string>
+
+    <!-- Soft reminders -->
+    <string name="reminder_channel_name">Напоминания о лимите</string>
+    <string name="reminder_main_limit_title">Дневной лимит почти исчерпан</string>
+    <string name="reminder_main_limit_body">Осталось около %1$d мин развлекательного контента на сегодня.</string>
+    <string name="reminder_short_form_title">Лимит коротких видео почти исчерпан</string>
+    <string name="reminder_short_form_body">Осталось около %1$d мин Shorts, Reels или TikTok на сегодня.</string>
+
+    <!-- Strict Mode PIN overlay -->
+    <string name="strict_mode_pin_title">Строгий режим активен</string>
+    <string name="strict_mode_pin_desc">Действует 24-часовая блокировка. Введите PIN-код, чтобы изменить настройки FocusTube.</string>
+    <string name="strict_mode_pin_hint">4-значный PIN</string>
+    <string name="strict_mode_pin_unlock">Разблокировать</string>
+    <string name="strict_mode_pin_cancel">Выйти из настроек</string>
+    <string name="strict_mode_pin_error">Неверный PIN-код</string>
+
+    <!-- Short-form overlay -->
+    <string name="overlay_short_form_exceeded_msg">Дневной лимит коротких видео (%1$d мин) исчерпан. Сделайте перерыв до завтра.</string>
+    <string name="overlay_short_form_blocked_zero">Короткие видео (Shorts, Reels, TikTok) полностью заблокированы на сегодня.</string>
+
+    <!-- Focus Dashboard -->
+    <string name="focus_dashboard_title">Панель фокуса</string>
+    <string name="focus_dashboard_today">Сегодня</string>
+    <string name="focus_dashboard_regular">Обычные видео</string>
+    <string name="focus_dashboard_short_form">Shorts / Reels / TikTok</string>
+    <string name="focus_dashboard_blocks">Блокировок сегодня</string>
+    <string name="focus_dashboard_last_7_days">Последние 7 дней</string>
+
+    <!-- Short-form daily limit -->
+    <string name="settings_short_form_limit_title">Дневной лимит коротких видео</string>
+    <string name="settings_short_form_limit_desc">Общий лимит для YouTube Shorts, Instagram Reels и TikTok.</string>
+    <string name="settings_short_form_limit_locked_until">Изменение будет доступно через %1$s</string>
+    <string name="short_form_zero_min">Блок всё</string>
+    <string name="dialog_short_form_lock_title">Заблокировать лимит коротких видео на 24 ч?</string>
+    <string name="dialog_short_form_lock_msg">Установить лимит коротких видео на %1$s? В течение 24 часов эту настройку нельзя будет изменить.</string>
+    <string name="msg_short_form_limit_updated">Лимит коротких видео обновлён: %1$d мин</string>
+    <string name="msg_short_form_limit_locked">Лимит коротких видео заблокирован на 24 часа</string>
+
+    <!-- Export cache CSV -->
+    <string name="settings_export_csv_btn">Экспорт кэша (CSV)</string>
+    <string name="msg_export_csv_success">Экспортировано %1$d проверенных видео</string>
+    <string name="msg_export_csv_empty">Кэш пуст — нечего экспортировать</string>
+    <string name="msg_export_csv_error">Не удалось экспортировать CSV-файл</string>
 </resources>

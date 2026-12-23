@@ -345,6 +345,19 @@ class NodeFinder @Inject constructor() {
         // any play/pause cue comes from a miniplayer or inline feed preview — NOT a full watch page.
         if (hasBottomNavBar(snapshots)) return false
 
+        // Inline feed playback or browse feed (Home/Subscriptions) without an active watch_player.
+        val hasInlinePlayer = snapshots.any {
+            it.viewId.contains("inline_player", ignoreCase = true) ||
+                it.viewId.contains("inline_playback_time_bar", ignoreCase = true)
+        }
+        val hasBrowseFeed = snapshots.any {
+            it.viewId.contains("browse_fragment", ignoreCase = true)
+        }
+        val hasWatchPlayer = snapshots.any {
+            it.viewId.contains("watch_player", ignoreCase = true)
+        }
+        if ((hasInlinePlayer || hasBrowseFeed) && !hasWatchPlayer) return false
+
         var signalCount = 0
         for (node in snapshots) {
             val id = node.viewId
@@ -358,12 +371,13 @@ class NodeFinder @Inject constructor() {
                 signalCount += 2
             }
 
-            if (desc.contains("pause video", ignoreCase = true) ||
-                desc.contains("play video", ignoreCase = true) ||
+            if (desc.equals("pause video", ignoreCase = true) ||
+                desc.equals("play video", ignoreCase = true) ||
                 desc.contains("enter fullscreen", ignoreCase = true) ||
                 desc.contains("minimize", ignoreCase = true) ||
-                desc.contains("пауза", ignoreCase = true) ||
-                desc.contains("відтворити", ignoreCase = true) ||
+                desc.equals("пауза", ignoreCase = true) ||
+                desc.equals("призупинити відео", ignoreCase = true) ||
+                desc.equals("відтворити відео", ignoreCase = true) ||
                 desc.contains("на весь екран", ignoreCase = true) ||
                 desc.contains("згорнути", ignoreCase = true)
             ) {
@@ -632,7 +646,11 @@ class NodeFinder @Inject constructor() {
             "show more",
             "show less",
             "показати більше",
-            "показать ещё"
+            "показать ещё",
+            "містить пряму рекламу",
+            "includes paid promotion",
+            "включает прямую рекламу",
+            "содержит прямую рекламу"
         )
 
         private val IGNORED_EXACT_LABELS = setOf(
@@ -665,7 +683,10 @@ class NodeFinder @Inject constructor() {
             "продовжити перегляд", "продолжить просмотр", "continue watching",
             "рекомендовані", "recommended", "рекомендации", "тренди", "trending", "в тренде",
             "новий", "новинка", "new", "новое", "для вас", "for you",
-            "переглянуто", "просмотрено", "watched"
+            "переглянуто", "просмотрено", "watched",
+            "дописи", "posts", "публикации", "інше", "other", "другое",
+            "найновіші відео", "latest videos", "новые видео",
+            "містить пряму рекламу", "includes paid promotion", "включает прямую рекламу", "содержит прямую рекламу"
         )
     }
 }

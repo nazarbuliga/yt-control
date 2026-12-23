@@ -1,0 +1,10 @@
+torch>=2.1.0
+transformers>=4.40.0
+optimum[onnxruntime]>=1.19.0
+onnxruntime>=1.18.0
+tokenizers>=0.19.0
+scikit-learn>=1.4.0
+numpy>=1.26.0
+pandas>=2.1.0
+# Optional (if you want --backend sentence-transformers):
+# sentence-transformers>=2.7.0

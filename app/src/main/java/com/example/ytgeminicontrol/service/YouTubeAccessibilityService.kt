@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
@@ -19,15 +20,19 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
+import com.example.ytgeminicontrol.R
 import com.example.ytgeminicontrol.data.local.DataStorePreferences
 import com.example.ytgeminicontrol.domain.model.AppSettings
+import com.example.ytgeminicontrol.domain.model.ClassificationSource
 import com.example.ytgeminicontrol.domain.model.ContentCategory
 import com.example.ytgeminicontrol.domain.model.ContentClassification
 import com.example.ytgeminicontrol.domain.model.VideoInfo
 import com.example.ytgeminicontrol.domain.usecase.AnalyzeVideoUseCase
 import com.example.ytgeminicontrol.domain.usecase.CheckDailyLimitUseCase
 import com.example.ytgeminicontrol.domain.usecase.LimitDecision
+import java.util.Locale
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -73,16 +78,28 @@ class YouTubeAccessibilityService : AccessibilityService() {
     @Inject
     lateinit var mediaStateHolder: YouTubeMediaStateHolder
 
+    @Inject
+    lateinit var softReminderNotifier: SoftReminderNotifier
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessionMutex = Mutex()
+    private val shortFormMutex = Mutex()
     private val lastBlockActionMs = AtomicLong(0L)
     private val lastBackActionMs = AtomicLong(0L)
     private val lastToastMs = AtomicLong(0L)
     private val lastStatsMs = AtomicLong(0L)
+    private val lastShortFormActionMs = AtomicLong(0L)
+    private val lastStrictModePromptMs = AtomicLong(0L)
 
     @Volatile
     private var currentSettings: AppSettings = AppSettings()
+
+    @Volatile
+    private var currentSessionDate: String = CheckDailyLimitUseCase.todayDateKey()
+
+    @Volatile
+    private var strictModeUnlockedUntilMs: Long = 0L
 
     @Volatile
     private var inFlightVideoKey: String? = null
@@ -96,14 +113,24 @@ class YouTubeAccessibilityService : AccessibilityService() {
     @Volatile
     private var dismissedOverlayVideoKey: String? = null
 
+    @Volatile
+    private var lastShortFormBlockedPlatform: ShortFormPlatform = ShortFormPlatform.NONE
+
+    @Volatile
+    private var dismissedShortFormPlatform: ShortFormPlatform = ShortFormPlatform.NONE
+
     private var pendingEmptyChannelTitle: String? = null
     private var pendingEmptyChannelAtMs: Long = 0L
 
     private var activeSession: ActiveSession? = null
+    private var activeShortFormPlatform: ShortFormPlatform = ShortFormPlatform.NONE
+    private var activeShortFormLastTickMs: Long = 0L
+    private var activeShortFormPendingSeconds: Long = 0L
     private var settingsJob: Job? = null
     private var debounceJob: Job? = null
     private var analysisJob: Job? = null
     private var watchTickerJob: Job? = null
+    private var shortFormTickerJob: Job? = null
     private var blockedGuardJob: Job? = null
     private var screenOffReceiverRegistered = false
     private val lastInspectMs = AtomicLong(0L)
@@ -120,9 +147,17 @@ class YouTubeAccessibilityService : AccessibilityService() {
         BlockOverlayManager(
             context = this,
             onDismiss = {
-                dismissedOverlayVideoKey = lastBlockedVideoKey
+                if (lastBlockedVideoKey != null) {
+                    dismissedOverlayVideoKey = lastBlockedVideoKey
+                }
+                if (lastShortFormBlockedPlatform != ShortFormPlatform.NONE) {
+                    dismissedShortFormPlatform = lastShortFormBlockedPlatform
+                }
                 blockOverlayManager.hide()
-                Log.d(TAG, "overlay dismissed by user for key=$dismissedOverlayVideoKey")
+                Log.d(
+                    TAG,
+                    "overlay dismissed by user (video=$dismissedOverlayVideoKey, shortForm=$dismissedShortFormPlatform)"
+                )
             }
         )
     }
@@ -132,6 +167,7 @@ class YouTubeAccessibilityService : AccessibilityService() {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
                 serviceScope.launch {
                     clearActiveSession(flushPending = true)
+                    clearShortFormSession(flushPending = true)
                 }
             }
         }
@@ -152,9 +188,9 @@ class YouTubeAccessibilityService : AccessibilityService() {
         if (event == null) return
         val pkg = event.packageName?.toString()
         // Ignore events from our own package (including the overlay window itself)
-        // and any events while the blocking overlay is actively covering YouTube.
-        if (pkg == packageName || blockOverlayManager.isShowing) return
-        if (pkg != YOUTUBE_PACKAGE) return
+        // and any events while the Strict Mode PIN overlay is actively visible.
+        if (pkg == packageName || blockOverlayManager.isPinOverlayShowing) return
+        if (!ShortFormBlocker.isMonitoredPackage(pkg)) return
 
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
@@ -162,10 +198,12 @@ class YouTubeAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Use a non-starving throttle instead of cancelling debounce on every event:
-        // YouTube continuously emits TYPE_WINDOW_CONTENT_CHANGED while a video plays,
-        // which would otherwise cancel a classic debounce timer indefinitely.
+        // While a normal block overlay is visible, ignore content-change spam to prevent flicker,
+        // but allow TYPE_WINDOW_STATE_CHANGED so switching apps (e.g. YouTube -> TikTok) re-evaluates cleanly.
         val isStateChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        if (blockOverlayManager.isShowing && !isStateChange) {
+            return
+        }
         if (!isStateChange && debounceJob?.isActive == true) {
             return
         }
@@ -197,6 +235,7 @@ class YouTubeAccessibilityService : AccessibilityService() {
         analysisJob?.cancel()
         serviceScope.launch {
             clearActiveSession(flushPending = true)
+            clearShortFormSession(flushPending = true)
         }
     }
 
@@ -205,6 +244,7 @@ class YouTubeAccessibilityService : AccessibilityService() {
         debounceJob?.cancel()
         analysisJob?.cancel()
         watchTickerJob?.cancel()
+        shortFormTickerJob?.cancel()
         blockedGuardJob?.cancel()
         settingsJob?.cancel()
         blockOverlayManager.hide()
@@ -213,6 +253,7 @@ class YouTubeAccessibilityService : AccessibilityService() {
                 withTimeoutOrNull(DESTROY_FLUSH_TIMEOUT_MS) {
                     withContext(NonCancellable) {
                         clearActiveSession(flushPending = true)
+                        clearShortFormSession(flushPending = true)
                     }
                 }
             }
@@ -224,10 +265,58 @@ class YouTubeAccessibilityService : AccessibilityService() {
     private suspend fun inspectCurrentWindow() {
         if (!isScreenInteractive()) {
             clearActiveSession(flushPending = true)
+            clearShortFormSession(flushPending = true)
             return
         }
 
-        // Never let window-change events triggered by our own overlay hide/flicker it.
+        // Never let window-change events interfere with an active Strict Mode PIN overlay.
+        if (blockOverlayManager.isPinOverlayShowing) {
+            return
+        }
+
+        val today = handleMidnightRolloverIfNeeded()
+
+        // First inspect active foreground non-YouTube monitored apps (Settings, TikTok, Instagram).
+        // If none is active/focused, fall through to the existing YouTube window detection
+        // so YouTube foreground, split-screen, and PiP behavior stay completely intact.
+        val activeOther = findActiveNonYouTubeWindow()
+        if (activeOther != null) {
+            val (otherPkg, otherRoot) = activeOther
+            val snapshots = try {
+                ShortFormBlocker.collectSnapshots(otherRoot)
+            } catch (_: Exception) {
+                emptyList()
+            } finally {
+                nodeFinder.safeRecycle(otherRoot)
+            }
+
+            clearActiveSession(flushPending = true)
+
+            when {
+                otherPkg == ShortFormBlocker.SETTINGS_PACKAGE -> {
+                    clearShortFormSession(flushPending = true)
+                    clearShortFormBlockedState()
+                    handleSettingsStrictMode(snapshots)
+                    return
+                }
+                ShortFormBlocker.isTikTokPackage(otherPkg) -> {
+                    handleShortFormWindow(ShortFormPlatform.TIKTOK, today)
+                    return
+                }
+                otherPkg == ShortFormBlocker.INSTAGRAM_PACKAGE -> {
+                    if (ShortFormBlocker.isInstagramReels(snapshots)) {
+                        handleShortFormWindow(ShortFormPlatform.INSTAGRAM_REELS, today)
+                    } else {
+                        clearShortFormSession(flushPending = true)
+                        clearShortFormBlockedState()
+                    }
+                    return
+                }
+            }
+        }
+
+        // If a normal blocking overlay is already visible and no other monitored app (Settings/TikTok/Instagram)
+        // has taken foreground, leave the overlay untouched so it never flickers or auto-hides over Home.
         if (blockOverlayManager.isShowing) {
             return
         }
@@ -238,6 +327,8 @@ class YouTubeAccessibilityService : AccessibilityService() {
             Log.d(TAG, "inspectCurrentWindow: no YouTube window root (windows=$windowCount)")
             clearBlockedState()
             clearActiveSession(flushPending = true)
+            clearShortFormSession(flushPending = true)
+            clearShortFormBlockedState()
             return
         }
         val windowState: WatchWindowState = try {
@@ -269,6 +360,8 @@ class YouTubeAccessibilityService : AccessibilityService() {
                     clearBlockedState()
                 }
                 clearActiveSession(flushPending = true)
+                clearShortFormSession(flushPending = true)
+                clearShortFormBlockedState()
                 return
             }
             WatchWindowState.AdPlaying -> {
@@ -362,6 +455,16 @@ class YouTubeAccessibilityService : AccessibilityService() {
                 "playback=${mediaState?.playbackState ?: -1}"
         )
 
+        if (videoInfo.isShorts) {
+            clearActiveSession(flushPending = true)
+            clearBlockedState()
+            handleShortFormWindow(ShortFormPlatform.YOUTUBE_SHORTS, today)
+            return
+        } else {
+            clearShortFormSession(flushPending = true)
+            clearShortFormBlockedState()
+        }
+
         val currentKey = videoInfo.cacheKey
 
         // If user already dismissed the blocking overlay for this exact video, do not
@@ -412,6 +515,44 @@ class YouTubeAccessibilityService : AccessibilityService() {
     private suspend fun analyzeAndEnforce(videoInfo: VideoInfo) {
         val settings = currentSettings
         val preStats = checkDailyLimitUseCase.getTodayStats(settings.dailyLimitMinutes)
+
+        // Pure daily timer mode (limit > 0):
+        // Do NOT run AI classification or block any videos while time remains.
+        // Once the daily limit is exhausted, pause and show the limit-exceeded overlay.
+        if (settings.dailyLimitMinutes > 0) {
+            if (!isYouTubeForeground() || !isScreenInteractive()) {
+                clearActiveSession(flushPending = true)
+                clearShortFormSession(flushPending = true)
+                clearShortFormBlockedState()
+                return
+            }
+            if (preStats.isLimitExceeded) {
+                val msg = localizedString(R.string.overlay_limit_exceeded_msg, settings.dailyLimitMinutes)
+                Log.d(
+                    TAG,
+                    "timerMode: daily limit exceeded (${settings.dailyLimitMinutes}m) for '${videoInfo.title}'"
+                )
+                setBlockedState(videoInfo.cacheKey, msg)
+                enforceBlock(msg)
+                clearActiveSession(flushPending = true)
+            } else {
+                val timerClassification = ContentClassification(
+                    allow = true,
+                    category = if (videoInfo.isShorts) ContentCategory.SHORTS else ContentCategory.ENTERTAINMENT,
+                    reason = "",
+                    source = ClassificationSource.DB_CACHE
+                )
+                Log.d(
+                    TAG,
+                    "timerMode: allowing '${videoInfo.title}' without AI " +
+                        "(${preStats.remainingEntertainmentSeconds}s left of ${settings.dailyLimitMinutes}m)"
+                )
+                clearBlockedState()
+                switchActiveSession(videoInfo.cacheKey, timerClassification)
+            }
+            return
+        }
+
         val classification = analyzeVideoUseCase(
             video = videoInfo,
             settingsOverride = settings,
@@ -530,10 +671,22 @@ class YouTubeAccessibilityService : AccessibilityService() {
                     // Educational content has no daily limit — skip DB stats polling
                     if (activeClass.category == ContentCategory.EDUCATION) continue
 
+                    val today = handleMidnightRolloverIfNeeded()
                     val settings = currentSettings
-                    val stats = checkDailyLimitUseCase.getTodayStats(settings.dailyLimitMinutes)
+                    val stats = checkDailyLimitUseCase.getTodayStats(
+                        dailyLimitMinutes = settings.dailyLimitMinutes,
+                        date = today,
+                        shortFormDailyLimitMinutes = settings.shortFormDailyLimitMinutes
+                    )
                     val effectiveStats = stats.copy(
                         entertainmentSeconds = stats.entertainmentSeconds + pendingAfterTick
+                    )
+
+                    maybeSendSoftReminder(
+                        isShortForm = false,
+                        remainingSeconds = effectiveStats.remainingEntertainmentSeconds,
+                        limitMinutes = settings.dailyLimitMinutes,
+                        date = today
                     )
 
                     // Flush eagerly when close to the daily limit so UI & DB stay exact
@@ -557,8 +710,13 @@ class YouTubeAccessibilityService : AccessibilityService() {
 
                     val decision = checkDailyLimitUseCase.evaluate(activeClass, effectiveStats, settings)
                     if (decision is LimitDecision.Block) {
-                        activeVideoKey?.let { setBlockedState(it, decision.message) }
-                        enforceBlock(decision.message)
+                        val blockMessage = if (settings.dailyLimitMinutes > 0) {
+                            localizedString(R.string.overlay_limit_exceeded_msg, settings.dailyLimitMinutes)
+                        } else {
+                            decision.message
+                        }
+                        activeVideoKey?.let { setBlockedState(it, blockMessage) }
+                        enforceBlock(blockMessage)
                         clearActiveSession(flushPending = true)
                         break
                     }
@@ -599,14 +757,19 @@ class YouTubeAccessibilityService : AccessibilityService() {
         }
     }
 
-    private suspend fun flushWatchSecondsSafe(category: ContentCategory, totalSeconds: Long) {
+    private suspend fun flushWatchSecondsSafe(
+        category: ContentCategory,
+        totalSeconds: Long,
+        date: String = currentSessionDate
+    ) {
         var remaining = totalSeconds
         while (remaining > 0L) {
             val chunk = remaining.coerceAtMost(CheckDailyLimitUseCase.MAX_SINGLE_TICK_SECONDS)
             try {
                 checkDailyLimitUseCase.recordWatchDuration(
                     category = category,
-                    rawDeltaSeconds = chunk
+                    rawDeltaSeconds = chunk,
+                    date = date
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -614,6 +777,443 @@ class YouTubeAccessibilityService : AccessibilityService() {
                 break
             }
             remaining -= chunk
+        }
+    }
+
+    private suspend fun flushShortFormSecondsSafe(
+        totalSeconds: Long,
+        date: String = currentSessionDate
+    ) {
+        var remaining = totalSeconds
+        while (remaining > 0L) {
+            val chunk = remaining.coerceAtMost(CheckDailyLimitUseCase.MAX_SINGLE_TICK_SECONDS)
+            try {
+                checkDailyLimitUseCase.recordShortFormDuration(
+                    rawDeltaSeconds = chunk,
+                    date = date
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                break
+            }
+            remaining -= chunk
+        }
+    }
+
+    private suspend fun handleMidnightRolloverIfNeeded(): String {
+        val today = CheckDailyLimitUseCase.todayDateKey()
+        val previousDate = currentSessionDate
+        if (today == previousDate) return today
+
+        val now = SystemClock.elapsedRealtime()
+        var ytFlushSeconds = 0L
+        var ytFlushCategory: ContentCategory? = null
+        sessionMutex.withLock {
+            val session = activeSession
+            if (session != null) {
+                val delta = checkDailyLimitUseCase.clampWatchDelta(
+                    ((now - session.lastTickMs) / 1000L).coerceAtLeast(0L)
+                )
+                ytFlushSeconds = session.pendingFlushSeconds + delta
+                ytFlushCategory = session.classification.category
+                activeSession = session.copy(lastTickMs = now, pendingFlushSeconds = 0L)
+            }
+        }
+        if (ytFlushSeconds > 0L && ytFlushCategory != null) {
+            flushWatchSecondsSafe(ytFlushCategory!!, ytFlushSeconds, date = previousDate)
+        }
+
+        var sfFlushSeconds = 0L
+        shortFormMutex.withLock {
+            if (activeShortFormPlatform != ShortFormPlatform.NONE) {
+                val delta = checkDailyLimitUseCase.clampWatchDelta(
+                    ((now - activeShortFormLastTickMs) / 1000L).coerceAtLeast(0L)
+                )
+                sfFlushSeconds = activeShortFormPendingSeconds + delta
+                activeShortFormLastTickMs = now
+                activeShortFormPendingSeconds = 0L
+            }
+        }
+        if (sfFlushSeconds > 0L) {
+            flushShortFormSecondsSafe(sfFlushSeconds, date = previousDate)
+        }
+
+        currentSessionDate = today
+        dismissedOverlayVideoKey = null
+        dismissedShortFormPlatform = ShortFormPlatform.NONE
+        Log.d(TAG, "midnight rollover: $previousDate -> $today")
+        return today
+    }
+
+    private suspend fun maybeSendSoftReminder(
+        isShortForm: Boolean,
+        remainingSeconds: Long,
+        limitMinutes: Int,
+        date: String
+    ) {
+        if (limitMinutes <= 5 || remainingSeconds !in 1..SOFT_REMINDER_THRESHOLD_SECONDS) {
+            return
+        }
+        val shouldSend = runCatching {
+            preferences.shouldSendReminder(isShortForm = isShortForm, date = date)
+        }.getOrDefault(false)
+        if (!shouldSend) return
+
+        val minutesLeft = ((remainingSeconds + 59L) / 60L).toInt().coerceIn(1, 5)
+        if (isShortForm) {
+            softReminderNotifier.notifyShortFormReminder(
+                minutesLeft = minutesLeft,
+                languageTag = currentSettings.languageTag
+            )
+        } else {
+            softReminderNotifier.notifyMainLimitReminder(
+                minutesLeft = minutesLeft,
+                languageTag = currentSettings.languageTag
+            )
+        }
+        runCatching {
+            preferences.markReminderSent(isShortForm = isShortForm, date = date)
+        }
+    }
+
+    private fun handleSettingsStrictMode(snapshots: List<NodeSnapshot>) {
+        val settings = currentSettings
+        val nowMs = System.currentTimeMillis()
+        if (!ShortFormBlocker.shouldEnforceStrictMode(settings, nowMs, strictModeUnlockedUntilMs)) {
+            return
+        }
+        val ownLabel = runCatching { getString(R.string.app_name) }
+            .getOrDefault(ShortFormBlocker.DEFAULT_OWN_APP_LABEL)
+        if (!ShortFormBlocker.isOwnAppSettingsScreen(
+                packageName = ShortFormBlocker.SETTINGS_PACKAGE,
+                snapshots = snapshots,
+                ownAppLabel = ownLabel,
+                ownPackageName = packageName
+            )
+        ) {
+            return
+        }
+
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val prevPrompt = lastStrictModePromptMs.get()
+        if (prevPrompt != 0L && nowElapsed - prevPrompt < STRICT_MODE_PROMPT_COOLDOWN_MS) {
+            return
+        }
+        if (!lastStrictModePromptMs.compareAndSet(prevPrompt, nowElapsed)) {
+            return
+        }
+
+        // Kick out of Settings immediately so Android 12-17 HIDE_NON_SYSTEM_OVERLAY_WINDOWS
+        // cannot hide the PIN prompt over App Info / Accessibility, then show PIN overlay over Home.
+        mainHandler.post {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            Log.d(TAG, "strictMode detected -> GLOBAL_ACTION_HOME + showPinLockOverlay")
+            mainHandler.postDelayed({
+                blockOverlayManager.showPinLockOverlay(
+                    themeMode = settings.themeMode,
+                    languageTag = settings.languageTag,
+                    onVerifyPin = { pin ->
+                        runBlocking(Dispatchers.IO) { preferences.verifyPin(pin) }
+                    },
+                    onUnlocked = {
+                        strictModeUnlockedUntilMs = System.currentTimeMillis() + STRICT_MODE_UNLOCK_WINDOW_MS
+                        Log.d(TAG, "strictMode unlocked for 2 minutes")
+                    },
+                    onCancel = {
+                        Log.d(TAG, "strictMode cancelled")
+                    }
+                )
+            }, 150L)
+        }
+    }
+
+    private suspend fun handleShortFormWindow(
+        platform: ShortFormPlatform,
+        today: String
+    ) {
+        if (platform == ShortFormPlatform.NONE) return
+
+        // If user dismissed the short-form overlay for this exact platform, avoid re-opening loop
+        if (lastShortFormBlockedPlatform == platform && dismissedShortFormPlatform == platform) {
+            return
+        }
+        if (lastShortFormBlockedPlatform != ShortFormPlatform.NONE &&
+            lastShortFormBlockedPlatform != platform
+        ) {
+            clearShortFormBlockedState()
+        }
+
+        val settings = currentSettings
+        val stats = checkDailyLimitUseCase.getTodayStats(
+            dailyLimitMinutes = settings.dailyLimitMinutes,
+            date = today,
+            shortFormDailyLimitMinutes = settings.shortFormDailyLimitMinutes
+        )
+
+        // Preserve AI-mode explicit Shorts block when dailyLimitMinutes == 0 and blockShorts == true
+        val aiModeShortsBlock = platform == ShortFormPlatform.YOUTUBE_SHORTS &&
+            settings.dailyLimitMinutes == 0 &&
+            settings.blockShorts
+
+        if (settings.shortFormDailyLimitMinutes == 0 ||
+            stats.isShortFormLimitExceeded ||
+            aiModeShortsBlock
+        ) {
+            clearShortFormSession(flushPending = true)
+            lastShortFormBlockedPlatform = platform
+            enforceShortFormBlock(platform, settings.shortFormDailyLimitMinutes)
+            return
+        }
+
+        maybeSendSoftReminder(
+            isShortForm = true,
+            remainingSeconds = stats.remainingShortFormSeconds,
+            limitMinutes = settings.shortFormDailyLimitMinutes,
+            date = today
+        )
+
+        clearShortFormBlockedState()
+        switchShortFormSession(platform)
+    }
+
+    private suspend fun switchShortFormSession(platform: ShortFormPlatform) {
+        val now = SystemClock.elapsedRealtime()
+        var secondsToFlush = 0L
+
+        shortFormMutex.withLock {
+            if (activeShortFormPlatform != ShortFormPlatform.NONE &&
+                activeShortFormPlatform != platform
+            ) {
+                val delta = checkDailyLimitUseCase.clampWatchDelta(
+                    ((now - activeShortFormLastTickMs) / 1000L).coerceAtLeast(0L)
+                )
+                secondsToFlush = activeShortFormPendingSeconds + delta
+                activeShortFormPendingSeconds = 0L
+                activeShortFormLastTickMs = now
+            } else if (activeShortFormPlatform == ShortFormPlatform.NONE) {
+                activeShortFormPendingSeconds = 0L
+                activeShortFormLastTickMs = now
+            }
+            activeShortFormPlatform = platform
+        }
+
+        if (secondsToFlush > 0L) {
+            flushShortFormSecondsSafe(secondsToFlush)
+        }
+
+        ensureShortFormTickerRunning()
+    }
+
+    private suspend fun ensureShortFormTickerRunning() {
+        shortFormMutex.withLock {
+            if (shortFormTickerJob?.isActive == true) return
+            shortFormTickerJob = serviceScope.launch {
+                while (isActive) {
+                    delay(WATCH_TICK_INTERVAL_MS)
+
+                    if (!isScreenInteractive()) {
+                        clearShortFormSession(flushPending = true)
+                        break
+                    }
+
+                    val currentPlatform = shortFormMutex.withLock { activeShortFormPlatform }
+                    if (currentPlatform == ShortFormPlatform.NONE) break
+                    if (!isShortFormPlatformStillForeground(currentPlatform)) {
+                        clearShortFormSession(flushPending = true)
+                        break
+                    }
+
+                    val today = handleMidnightRolloverIfNeeded()
+                    val now = SystemClock.elapsedRealtime()
+                    var flushSeconds = 0L
+                    var pendingAfterTick = 0L
+
+                    shortFormMutex.withLock {
+                        if (activeShortFormPlatform != currentPlatform) return@withLock
+                        val elapsed = checkDailyLimitUseCase.clampWatchDelta(
+                            ((now - activeShortFormLastTickMs) / 1000L).coerceAtLeast(0L)
+                        )
+                        val accumulated = activeShortFormPendingSeconds + elapsed
+                        if (accumulated >= WATCH_FLUSH_THRESHOLD_SECONDS) {
+                            flushSeconds = accumulated
+                            activeShortFormLastTickMs = now
+                            activeShortFormPendingSeconds = 0L
+                            pendingAfterTick = 0L
+                        } else {
+                            activeShortFormLastTickMs = now
+                            activeShortFormPendingSeconds = accumulated
+                            pendingAfterTick = accumulated
+                        }
+                    }
+
+                    if (flushSeconds > 0L) {
+                        flushShortFormSecondsSafe(flushSeconds, date = today)
+                    }
+
+                    val settings = currentSettings
+                    val stats = checkDailyLimitUseCase.getTodayStats(
+                        dailyLimitMinutes = settings.dailyLimitMinutes,
+                        date = today,
+                        shortFormDailyLimitMinutes = settings.shortFormDailyLimitMinutes
+                    )
+                    val effectiveStats = stats.copy(
+                        shortFormSeconds = stats.shortFormSeconds + pendingAfterTick
+                    )
+
+                    maybeSendSoftReminder(
+                        isShortForm = true,
+                        remainingSeconds = effectiveStats.remainingShortFormSeconds,
+                        limitMinutes = settings.shortFormDailyLimitMinutes,
+                        date = today
+                    )
+
+                    // Flush eagerly when close to the short-form daily limit
+                    if (effectiveStats.remainingShortFormSeconds <= WATCH_TICK_INTERVAL_MS / 1000L &&
+                        pendingAfterTick > 0L
+                    ) {
+                        val eagerFlush = shortFormMutex.withLock {
+                            if (activeShortFormPendingSeconds > 0L) {
+                                val sec = activeShortFormPendingSeconds
+                                activeShortFormPendingSeconds = 0L
+                                sec
+                            } else {
+                                0L
+                            }
+                        }
+                        if (eagerFlush > 0L) {
+                            flushShortFormSecondsSafe(eagerFlush, date = today)
+                        }
+                    }
+
+                    if (settings.shortFormDailyLimitMinutes == 0 ||
+                        effectiveStats.isShortFormLimitExceeded
+                    ) {
+                        lastShortFormBlockedPlatform = currentPlatform
+                        enforceShortFormBlock(currentPlatform, settings.shortFormDailyLimitMinutes)
+                        clearShortFormSession(flushPending = true)
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun clearShortFormSession(flushPending: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        var secondsToFlush = 0L
+        var jobToCancel: Job? = null
+
+        shortFormMutex.withLock {
+            val prevPlatform = activeShortFormPlatform
+            activeShortFormPlatform = ShortFormPlatform.NONE
+            jobToCancel = shortFormTickerJob
+            shortFormTickerJob = null
+            if (flushPending && prevPlatform != ShortFormPlatform.NONE) {
+                val delta = checkDailyLimitUseCase.clampWatchDelta(
+                    ((now - activeShortFormLastTickMs) / 1000L).coerceAtLeast(0L)
+                )
+                secondsToFlush = activeShortFormPendingSeconds + delta
+            }
+            activeShortFormPendingSeconds = 0L
+            activeShortFormLastTickMs = 0L
+        }
+
+        if (secondsToFlush > 0L) {
+            withContext(NonCancellable) {
+                flushShortFormSecondsSafe(secondsToFlush)
+            }
+        }
+
+        val currentJob = currentCoroutineContext()[Job]
+        if (jobToCancel != null && jobToCancel !== currentJob) {
+            jobToCancel?.cancel()
+        }
+    }
+
+    private fun clearShortFormBlockedState() {
+        lastShortFormBlockedPlatform = ShortFormPlatform.NONE
+        dismissedShortFormPlatform = ShortFormPlatform.NONE
+    }
+
+    private suspend fun enforceShortFormBlock(
+        platform: ShortFormPlatform,
+        limitMinutes: Int
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        while (true) {
+            val prev = lastShortFormActionMs.get()
+            if (prev != 0L && now - prev < SHORT_FORM_BLOCK_COOLDOWN_MS) return
+            if (lastShortFormActionMs.compareAndSet(prev, now)) break
+        }
+
+        val prevStats = lastStatsMs.get()
+        if ((prevStats == 0L || now - prevStats >= STATS_COOLDOWN_MS) &&
+            lastStatsMs.compareAndSet(prevStats, now)
+        ) {
+            try {
+                checkDailyLimitUseCase.recordBlockedEvent()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Best effort stats update
+            }
+        }
+
+        val message = if (limitMinutes <= 0) {
+            localizedString(R.string.overlay_short_form_blocked_zero)
+        } else {
+            localizedString(R.string.overlay_short_form_exceeded_msg, limitMinutes)
+        }
+
+        val settingsSnapshot = currentSettings
+        val shouldSkipOverlay = dismissedShortFormPlatform == platform
+        mainHandler.post {
+            if (!blockOverlayManager.isShowing || platform == ShortFormPlatform.TIKTOK) {
+                val action = if (platform == ShortFormPlatform.TIKTOK) {
+                    GLOBAL_ACTION_HOME
+                } else {
+                    GLOBAL_ACTION_BACK
+                }
+                performGlobalAction(action)
+            }
+            if (!shouldSkipOverlay) {
+                blockOverlayManager.show(
+                    message = message,
+                    themeMode = settingsSnapshot.themeMode,
+                    languageTag = settingsSnapshot.languageTag
+                )
+            }
+            Log.d(
+                TAG,
+                "enforceShortFormBlock platform=$platform limit=${limitMinutes}m skippedOverlay=$shouldSkipOverlay"
+            )
+        }
+    }
+
+    private fun isShortFormPlatformStillForeground(platform: ShortFormPlatform): Boolean {
+        return when (platform) {
+            ShortFormPlatform.NONE -> false
+            ShortFormPlatform.YOUTUBE_SHORTS -> isYouTubeForeground()
+            ShortFormPlatform.TIKTOK -> {
+                val other = findActiveNonYouTubeWindow() ?: return false
+                val (pkg, root) = other
+                nodeFinder.safeRecycle(root)
+                ShortFormBlocker.isTikTokPackage(pkg)
+            }
+            ShortFormPlatform.INSTAGRAM_REELS -> {
+                val other = findActiveNonYouTubeWindow() ?: return false
+                val (pkg, root) = other
+                val isReels = try {
+                    pkg == ShortFormBlocker.INSTAGRAM_PACKAGE &&
+                        ShortFormBlocker.isInstagramReels(ShortFormBlocker.collectSnapshots(root))
+                } catch (_: Exception) {
+                    false
+                } finally {
+                    nodeFinder.safeRecycle(root)
+                }
+                isReels
+            }
         }
     }
 
@@ -629,7 +1229,10 @@ class YouTubeAccessibilityService : AccessibilityService() {
         dismissedOverlayVideoKey = null
         blockedGuardJob?.cancel()
         blockedGuardJob = null
-        if (blockOverlayManager.isShowing) {
+        if (blockOverlayManager.isShowing &&
+            !blockOverlayManager.isPinOverlayShowing &&
+            lastShortFormBlockedPlatform == ShortFormPlatform.NONE
+        ) {
             mainHandler.post { blockOverlayManager.hide() }
         }
     }
@@ -741,6 +1344,25 @@ class YouTubeAccessibilityService : AccessibilityService() {
         )
     }
 
+    private fun localizedString(resId: Int, vararg args: Any): String {
+        val tag = currentSettings.languageTag.trim().ifBlank {
+            runCatching {
+                AppCompatDelegate.getApplicationLocales()
+                    .toLanguageTags()
+                    .substringBefore(',')
+                    .trim()
+            }.getOrDefault("")
+        }
+        val ctx = if (tag.isNotBlank()) {
+            val config = Configuration(resources.configuration)
+            config.setLocale(Locale.forLanguageTag(tag))
+            createConfigurationContext(config)
+        } else {
+            this
+        }
+        return if (args.isEmpty()) ctx.getString(resId) else ctx.getString(resId, *args)
+    }
+
     private fun isYouTubePlaybackActive(): Boolean {
         if (mediaStateHolder.isListenerConnected.value) {
             return mediaStateHolder.state.value?.isPlaying == true
@@ -752,6 +1374,48 @@ class YouTubeAccessibilityService : AccessibilityService() {
         val root = findYouTubeWindowRoot() ?: return false
         nodeFinder.safeRecycle(root)
         return true
+    }
+
+    /**
+     * Finds the active/focused window root for monitored non-YouTube packages
+     * (`com.android.settings`, TikTok, Instagram). Returns `null` if none is active/focused.
+     * Caller owns the returned [AccessibilityNodeInfo] and must recycle it via [NodeFinder.safeRecycle].
+     */
+    private fun findActiveNonYouTubeWindow(): Pair<String, AccessibilityNodeInfo>? {
+        val interactiveWindows = runCatching { windows }.getOrNull().orEmpty()
+        var fallback: Pair<String, AccessibilityNodeInfo>? = null
+        for (window in interactiveWindows) {
+            val isPrimary = window.isActive || window.isFocused
+            val isAppWindow = window.type == AccessibilityWindowInfo.TYPE_APPLICATION
+            val root = if (isPrimary || (blockOverlayManager.isShowing && isAppWindow)) {
+                runCatching { window.root }.getOrNull()
+            } else {
+                null
+            }
+            val pkg = root?.packageName?.toString()
+            if (root != null &&
+                pkg != null &&
+                pkg != YOUTUBE_PACKAGE &&
+                pkg != packageName &&
+                ShortFormBlocker.isMonitoredPackage(pkg)
+            ) {
+                if (isPrimary) {
+                    fallback?.second?.let { nodeFinder.safeRecycle(it) }
+                    safeRecycleWindow(window)
+                    return pkg to root
+                }
+                if (fallback == null) {
+                    fallback = pkg to root
+                    safeRecycleWindow(window)
+                    continue
+                }
+            }
+            if (root != null) {
+                nodeFinder.safeRecycle(root)
+            }
+            safeRecycleWindow(window)
+        }
+        return fallback
     }
 
     /**
@@ -823,7 +1487,11 @@ class YouTubeAccessibilityService : AccessibilityService() {
         const val YOUTUBE_PACKAGE = "com.google.android.youtube"
         private const val WATCH_TICK_INTERVAL_MS = 10_000L
         private const val WATCH_FLUSH_THRESHOLD_SECONDS = 30L
+        private const val SOFT_REMINDER_THRESHOLD_SECONDS = 300L
         private const val BLOCK_COOLDOWN_MS = 400L
+        private const val SHORT_FORM_BLOCK_COOLDOWN_MS = 2_000L
+        private const val STRICT_MODE_PROMPT_COOLDOWN_MS = 1_000L
+        private const val STRICT_MODE_UNLOCK_WINDOW_MS = 2L * 60L * 1000L
         private const val BACK_ACTION_COOLDOWN_MS = 2_500L
         private const val STATS_COOLDOWN_MS = 3_500L
         private const val TOAST_COOLDOWN_MS = 3_500L

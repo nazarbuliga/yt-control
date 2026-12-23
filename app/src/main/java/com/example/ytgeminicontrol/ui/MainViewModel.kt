@@ -4,11 +4,13 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ytgeminicontrol.R
+import com.example.ytgeminicontrol.data.export.VideoCacheCsvExporter
 import com.example.ytgeminicontrol.data.local.AppDao
 import com.example.ytgeminicontrol.data.local.ChannelRuleEntity
 import com.example.ytgeminicontrol.data.local.DailyWatchStatsEntity
 import com.example.ytgeminicontrol.data.local.DataStorePreferences
 import com.example.ytgeminicontrol.data.local.WatchLogEntity
+import com.example.ytgeminicontrol.domain.model.AiProvider
 import com.example.ytgeminicontrol.domain.model.AppSettings
 import com.example.ytgeminicontrol.domain.model.AppThemeMode
 import com.example.ytgeminicontrol.domain.model.ChannelRule
@@ -20,7 +22,11 @@ import com.example.ytgeminicontrol.domain.model.WatchLogItem
 import com.example.ytgeminicontrol.domain.model.WatchStats
 import com.example.ytgeminicontrol.domain.usecase.AnalyzeVideoUseCase
 import com.example.ytgeminicontrol.domain.usecase.CheckDailyLimitUseCase
+import com.example.ytgeminicontrol.ml.LocalModelDownloader
+import com.example.ytgeminicontrol.ml.LocalVideoClassifier
+import com.example.ytgeminicontrol.ml.ModelDownloadState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +39,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class UiMessage(
@@ -44,12 +51,31 @@ data class MainUiState(
     val isLoading: Boolean = true,
     val settings: AppSettings = AppSettings(),
     val todayStats: WatchStats = WatchStats(date = CheckDailyLimitUseCase.todayDateKey()),
+    val weeklyStats: List<DailyWatchStatsEntity> = emptyList(),
     val recentLogs: List<WatchLogItem> = emptyList(),
     val channelRules: List<ChannelRule> = emptyList(),
     val cacheCount: Int = 0,
     val isServiceEnabled: Boolean = false,
     val isOverlayPermissionGranted: Boolean = false,
-    val isNotificationListenerGranted: Boolean = false
+    val isNotificationListenerGranted: Boolean = false,
+    val isLocalMlModelAvailable: Boolean = false
+)
+
+private data class DataSnapshot(
+    val settings: AppSettings,
+    val currentDate: String,
+    val statsEntity: DailyWatchStatsEntity?,
+    val weeklyStats: List<DailyWatchStatsEntity>,
+    val logEntities: List<WatchLogEntity>,
+    val ruleEntities: List<ChannelRuleEntity>
+)
+
+private data class StatusSnapshot(
+    val cacheCount: Int,
+    val serviceEnabled: Boolean,
+    val overlayGranted: Boolean,
+    val notificationListenerGranted: Boolean,
+    val localMlModelAvailable: Boolean
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -57,13 +83,22 @@ data class MainUiState(
 class MainViewModel @Inject constructor(
     private val appDao: AppDao,
     private val preferences: DataStorePreferences,
-    private val analyzeVideoUseCase: AnalyzeVideoUseCase
+    private val analyzeVideoUseCase: AnalyzeVideoUseCase,
+    private val localVideoClassifier: LocalVideoClassifier,
+    private val localModelDownloader: LocalModelDownloader
 ) : ViewModel() {
+
+    val modelDownloadState: StateFlow<ModelDownloadState> = localModelDownloader.state
 
     private val isServiceEnabledFlow = MutableStateFlow(false)
     private val isOverlayPermissionGrantedFlow = MutableStateFlow(false)
     private val isNotificationListenerGrantedFlow = MutableStateFlow(false)
+    private val isLocalMlModelAvailableFlow = MutableStateFlow(false)
     private val todayDateFlow = MutableStateFlow(CheckDailyLimitUseCase.todayDateKey())
+
+    init {
+        refreshLocalMlStatus()
+    }
 
     private val _events = MutableSharedFlow<UiMessage>(extraBufferCapacity = 4)
     val events: SharedFlow<UiMessage> = _events.asSharedFlow()
@@ -72,39 +107,55 @@ class MainViewModel @Inject constructor(
         appDao.observeDailyStats(date).map { entity -> date to entity }
     }
 
-    val uiState: StateFlow<MainUiState> = combine(
+    private val dataFlow = combine(
         preferences.settingsFlow,
         todayStatsPairFlow,
+        appDao.observeRecentDailyStats(limit = 7),
         appDao.observeRecentLogs(limit = 40),
-        appDao.observeChannelRules(),
+        appDao.observeChannelRules()
+    ) { settings, dateAndStats, weeklyStats, logEntities, ruleEntities ->
+        DataSnapshot(
+            settings = settings,
+            currentDate = dateAndStats.first,
+            statsEntity = dateAndStats.second,
+            weeklyStats = weeklyStats,
+            logEntities = logEntities,
+            ruleEntities = ruleEntities
+        )
+    }
+
+    private val statusFlow = combine(
         appDao.observeCacheSize(),
         isServiceEnabledFlow,
         isOverlayPermissionGrantedFlow,
-        isNotificationListenerGrantedFlow
-    ) { values ->
-        val settings = values[0] as AppSettings
-        @Suppress("UNCHECKED_CAST")
-        val dateAndStats = values[1] as Pair<String, DailyWatchStatsEntity?>
-        val currentDate = dateAndStats.first
-        val statsEntity = dateAndStats.second
-        @Suppress("UNCHECKED_CAST")
-        val logEntities = values[2] as List<WatchLogEntity>
-        @Suppress("UNCHECKED_CAST")
-        val ruleEntities = values[3] as List<ChannelRuleEntity>
-        val cacheCount = values[4] as Int
-        val serviceEnabled = values[5] as Boolean
-        val overlayGranted = values[6] as Boolean
-        val notificationListenerGranted = values[7] as Boolean
+        isNotificationListenerGrantedFlow,
+        isLocalMlModelAvailableFlow
+    ) { cacheCount, serviceEnabled, overlayGranted, notificationListenerGranted, localMlModelAvailable ->
+        StatusSnapshot(
+            cacheCount = cacheCount,
+            serviceEnabled = serviceEnabled,
+            overlayGranted = overlayGranted,
+            notificationListenerGranted = notificationListenerGranted,
+            localMlModelAvailable = localMlModelAvailable
+        )
+    }
 
+    val uiState: StateFlow<MainUiState> = combine(
+        dataFlow,
+        statusFlow
+    ) { data, status ->
+        val statsEntity = data.statsEntity
         val watchStats = WatchStats(
-            date = currentDate,
+            date = data.currentDate,
             educationSeconds = statsEntity?.educationSeconds ?: 0L,
             entertainmentSeconds = statsEntity?.entertainmentSeconds ?: 0L,
             blockedCount = statsEntity?.blockedCount ?: 0,
-            dailyLimitMinutes = settings.dailyLimitMinutes
+            dailyLimitMinutes = data.settings.dailyLimitMinutes,
+            shortFormSeconds = statsEntity?.shortFormSeconds ?: 0L,
+            shortFormDailyLimitMinutes = data.settings.shortFormDailyLimitMinutes
         )
 
-        val logs = logEntities.map { entity ->
+        val logs = data.logEntities.map { entity ->
             WatchLogItem(
                 id = entity.id,
                 title = entity.title,
@@ -118,7 +169,7 @@ class MainViewModel @Inject constructor(
             )
         }
 
-        val rules = ruleEntities.map { entity ->
+        val rules = data.ruleEntities.map { entity ->
             ChannelRule(
                 channelNormalized = entity.channelNormalized,
                 displayName = entity.displayName,
@@ -130,14 +181,16 @@ class MainViewModel @Inject constructor(
 
         MainUiState(
             isLoading = false,
-            settings = settings,
+            settings = data.settings,
             todayStats = watchStats,
+            weeklyStats = data.weeklyStats,
             recentLogs = logs,
             channelRules = rules,
-            cacheCount = cacheCount,
-            isServiceEnabled = serviceEnabled,
-            isOverlayPermissionGranted = overlayGranted,
-            isNotificationListenerGranted = notificationListenerGranted
+            cacheCount = status.cacheCount,
+            isServiceEnabled = status.serviceEnabled,
+            isOverlayPermissionGranted = status.overlayGranted,
+            isNotificationListenerGranted = status.notificationListenerGranted,
+            isLocalMlModelAvailable = status.localMlModelAvailable
         )
     }.stateIn(
         scope = viewModelScope,
@@ -157,10 +210,24 @@ class MainViewModel @Inject constructor(
         isNotificationListenerGrantedFlow.value = granted
     }
 
+    fun refreshLocalMlStatus() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val available = runCatching { localVideoClassifier.isModelAvailable() }.getOrDefault(false)
+            isLocalMlModelAvailableFlow.value = available
+        }
+    }
+
     fun refreshDateIfNeeded() {
         val current = CheckDailyLimitUseCase.todayDateKey()
         if (todayDateFlow.value != current) {
             todayDateFlow.value = current
+        }
+    }
+
+    fun saveAiProvider(provider: AiProvider) {
+        viewModelScope.launch {
+            preferences.saveAiProvider(provider)
+            analyzeVideoUseCase.invalidateMemoryCache()
         }
     }
 
@@ -172,11 +239,39 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    fun saveCustomModel(provider: AiProvider, rawModel: String) {
+        viewModelScope.launch {
+            preferences.saveCustomModel(provider, rawModel)
+            analyzeVideoUseCase.invalidateMemoryCache()
+            _events.emit(UiMessage(R.string.msg_model_saved))
+        }
+    }
+
     fun updateDailyLimitMinutes(minutes: Int) {
         viewModelScope.launch {
-            preferences.saveDailyLimitMinutes(minutes)
-            _events.emit(UiMessage(R.string.msg_limit_updated, listOf(minutes)))
+            val updated = preferences.saveDailyLimitWithLock(minutes)
+            if (updated) {
+                _events.emit(UiMessage(R.string.msg_limit_updated, listOf(minutes)))
+            } else {
+                _events.emit(UiMessage(R.string.msg_limit_locked))
+            }
         }
+    }
+
+    fun updateShortFormDailyLimitMinutes(minutes: Int) {
+        viewModelScope.launch {
+            val updated = preferences.saveShortFormLimitWithLock(minutes)
+            if (updated) {
+                _events.emit(UiMessage(R.string.msg_short_form_limit_updated, listOf(minutes)))
+            } else {
+                _events.emit(UiMessage(R.string.msg_short_form_limit_locked))
+            }
+        }
+    }
+
+    suspend fun exportVideoCacheCsv(): Pair<Int, String> = withContext(Dispatchers.IO) {
+        val rows = appDao.getAllCachedVideos()
+        rows.size to VideoCacheCsvExporter.toCsv(rows)
     }
 
     fun setBlockShorts(enabled: Boolean) {
@@ -184,6 +279,34 @@ class MainViewModel @Inject constructor(
             preferences.setBlockShorts(enabled)
             val msgRes = if (enabled) R.string.msg_shorts_enabled else R.string.msg_shorts_disabled
             _events.emit(UiMessage(msgRes))
+        }
+    }
+
+    fun setUseLocalMlClassifier(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setUseLocalMlClassifier(enabled)
+            val msgRes = if (enabled) R.string.msg_local_ml_enabled else R.string.msg_local_ml_disabled
+            _events.emit(UiMessage(msgRes))
+        }
+    }
+
+    fun downloadLocalMlModel() {
+        viewModelScope.launch {
+            val ok = localModelDownloader.downloadAll()
+            refreshLocalMlStatus()
+            if (ok) {
+                _events.emit(UiMessage(R.string.msg_local_ml_downloaded))
+            }
+        }
+    }
+
+    fun updateLocalMlWeights() {
+        viewModelScope.launch {
+            val ok = localModelDownloader.updateWeightsOnly()
+            refreshLocalMlStatus()
+            if (ok) {
+                _events.emit(UiMessage(R.string.msg_local_ml_weights_updated))
+            }
         }
     }
 

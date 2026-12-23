@@ -22,6 +22,7 @@ enum class ClassificationSource {
     BLACKLIST,
     MEMORY_CACHE,
     DB_CACHE,
+    LOCAL_ML,
     GEMINI_API,
     FALLBACK
 }
