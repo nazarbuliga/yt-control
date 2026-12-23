@@ -15,7 +15,7 @@ STRIPE_CANCEL_URL = "https://github.com/nazarbuliga/yt-control?checkout=cancel"
 [[d1_databases]]
 binding = "DB"
 database_name = "focustube-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "30870a76-dcb6-4930-b774-e8e7b45b326e"
 
 # Required secrets (set via `wrangler secret put <NAME>`):
 #   GEMINI_API_KEY
