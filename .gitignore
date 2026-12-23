@@ -10,4 +10,7 @@
 local.properties
 *.jks
 *.keystore
+.env
+.env.*
+!.env.example
 app/build/
