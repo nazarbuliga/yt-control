@@ -127,6 +127,10 @@ object ShortFormBlocker {
         "добавить друзей"
     )
 
+    private val TIKTOK_TAB_PROFILE = setOf("профіль", "profile", "профиль")
+    private val TIKTOK_TAB_INBOX = setOf("вхідні", "inbox", "входящие")
+    private val TIKTOK_TAB_FEED = setOf("головна", "home", "главная", "цікаве", "explore", "интересное")
+
     private const val MAX_NODES = 180
     private const val MAX_DEPTH = 14
     private const val MAX_CHILDREN_PER_NODE = 32
@@ -134,10 +138,29 @@ object ShortFormBlocker {
 
     fun classifyTikTokScreen(snapshots: List<NodeSnapshot>): TikTokScreenMode {
         if (snapshots.isEmpty()) return TikTokScreenMode.FEED
+        classifyTikTokSelectedTab(snapshots)?.let { return it }
         if (isTikTokFeedScreen(snapshots)) return TikTokScreenMode.FEED
         if (isTikTokProfileScreen(snapshots)) return TikTokScreenMode.PROFILE
         if (isTikTokInboxOrChat(snapshots)) return TikTokScreenMode.INBOX_OR_CHAT
         return TikTokScreenMode.SINGLE_VIDEO_OR_OTHER
+    }
+
+    private fun classifyTikTokSelectedTab(snapshots: List<NodeSnapshot>): TikTokScreenMode? {
+        for (node in snapshots) {
+            if (!node.isSelected) continue
+            val text = node.text.lowercase()
+            val desc = node.contentDescription.lowercase()
+            if (text in TIKTOK_TAB_PROFILE || desc in TIKTOK_TAB_PROFILE) {
+                return TikTokScreenMode.PROFILE
+            }
+            if (text in TIKTOK_TAB_INBOX || desc in TIKTOK_TAB_INBOX) {
+                return TikTokScreenMode.INBOX_OR_CHAT
+            }
+            if (text in TIKTOK_TAB_FEED || desc in TIKTOK_TAB_FEED) {
+                return TikTokScreenMode.FEED
+            }
+        }
+        return null
     }
 
     fun isTikTokProfileScreen(snapshots: List<NodeSnapshot>): Boolean {
@@ -413,13 +436,15 @@ object ShortFormBlocker {
                 val className = node.className?.toString()?.substringAfterLast('.').orEmpty()
 
                 if (text.isNotEmpty() || desc.isNotEmpty() || viewId.isNotEmpty()) {
+                    val isSelected = runCatching { node.isSelected }.getOrDefault(false)
                     result.add(
                         NodeSnapshot(
                             text = text.take(MAX_TEXT_LENGTH),
                             contentDescription = desc.take(MAX_TEXT_LENGTH),
                             viewId = viewId,
                             className = className,
-                            depth = depth
+                            depth = depth,
+                            isSelected = isSelected
                         )
                     )
                 }

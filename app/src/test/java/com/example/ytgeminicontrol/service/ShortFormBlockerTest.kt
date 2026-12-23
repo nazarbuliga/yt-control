@@ -233,6 +233,14 @@ class ShortFormBlockerTest {
         assertEquals(TikTokScreenMode.PROFILE, ShortFormBlocker.classifyTikTokScreen(profileSnapshots))
         assertTrue(ShortFormBlocker.shouldAllowTikTokScreen(TikTokScreenMode.PROFILE, nowElapsedMs = 1_000L, dmSessionValidUntilMs = 0L))
 
+        val selectedProfileWithOffscreenFeed = listOf(
+            NodeSnapshot(text = "Для тебе", contentDescription = "", viewId = "", className = "TextView", depth = 3, isSelected = false),
+            NodeSnapshot(text = "", contentDescription = "Головна", viewId = "q7a", className = "FrameLayout", depth = 4, isSelected = false),
+            NodeSnapshot(text = "", contentDescription = "Вхідні", viewId = "q7b", className = "FrameLayout", depth = 4, isSelected = false),
+            NodeSnapshot(text = "", contentDescription = "Профіль", viewId = "q7c", className = "FrameLayout", depth = 4, isSelected = true)
+        )
+        assertEquals(TikTokScreenMode.PROFILE, ShortFormBlocker.classifyTikTokScreen(selectedProfileWithOffscreenFeed))
+
         val dmVideoSnapshots = listOf(
             NodeSnapshot(text = "@friend", contentDescription = "", viewId = "title", className = "TextView", depth = 3),
             NodeSnapshot(text = "", contentDescription = "Назад", viewId = "back_btn", className = "ImageView", depth = 2)

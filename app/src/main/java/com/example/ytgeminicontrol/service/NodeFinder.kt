@@ -11,7 +11,8 @@ data class NodeSnapshot(
     val contentDescription: String,
     val viewId: String,
     val className: String,
-    val depth: Int
+    val depth: Int,
+    val isSelected: Boolean = false
 )
 
 sealed interface WatchWindowState {
