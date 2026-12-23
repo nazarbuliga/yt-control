@@ -19,9 +19,9 @@
 
 ## Скріншоти / Демо
 
-| Огляд і статус захисту | Панель фокусу | Оверлей блокування |
-| :---: | :---: | :---: |
-| ![FocusTube Overview](docs/assets/overview.png) | ![FocusTube Focus Dashboard](docs/assets/dashboard.png) | ![FocusTube Blocking Overlay](docs/assets/overlay.png) |
+| Огляд і статус захисту | Правила та списки каналів | Налаштування AI і ML | Оверлей блокування |
+| :---: | :---: | :---: | :---: |
+| ![FocusTube Overview](docs/assets/overview.png) | ![FocusTube Rules](docs/assets/rules.png) | ![FocusTube Settings](docs/assets/settings.png) | ![FocusTube Blocking Overlay](docs/assets/overlay.png) |
 
 ---
 

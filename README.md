@@ -19,9 +19,9 @@
 
 ## Screenshots / Demo
 
-| Overview & Guard Status | Focus Dashboard | Blocking Overlay |
-| :---: | :---: | :---: |
-| ![FocusTube Overview](docs/assets/overview.png) | ![FocusTube Focus Dashboard](docs/assets/dashboard.png) | ![FocusTube Blocking Overlay](docs/assets/overlay.png) |
+| Overview & Guard Status | Rules & Channel Lists | AI & ML Settings | Blocking Overlay |
+| :---: | :---: | :---: | :---: |
+| ![FocusTube Overview](docs/assets/overview.png) | ![FocusTube Rules](docs/assets/rules.png) | ![FocusTube Settings](docs/assets/settings.png) | ![FocusTube Blocking Overlay](docs/assets/overlay.png) |
 
 ---
 
