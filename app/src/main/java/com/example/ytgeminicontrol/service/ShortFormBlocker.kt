@@ -83,9 +83,7 @@ object ShortFormBlocker {
         "слідкування",
         "following",
         "подписки",
-        "цікаве",
-        "explore",
-        "интересное"
+        "спільнота"
     )
 
     private val TIKTOK_INBOX_CHAT_MARKERS: List<String> = listOf(
@@ -137,8 +135,8 @@ object ShortFormBlocker {
     fun classifyTikTokScreen(snapshots: List<NodeSnapshot>): TikTokScreenMode {
         if (snapshots.isEmpty()) return TikTokScreenMode.FEED
         if (isTikTokFeedScreen(snapshots)) return TikTokScreenMode.FEED
-        if (isTikTokInboxOrChat(snapshots)) return TikTokScreenMode.INBOX_OR_CHAT
         if (isTikTokProfileScreen(snapshots)) return TikTokScreenMode.PROFILE
+        if (isTikTokInboxOrChat(snapshots)) return TikTokScreenMode.INBOX_OR_CHAT
         return TikTokScreenMode.SINGLE_VIDEO_OR_OTHER
     }
 

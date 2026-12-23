@@ -226,7 +226,9 @@ class ShortFormBlockerTest {
 
         val profileSnapshots = listOf(
             NodeSnapshot(text = "Редагувати профіль", contentDescription = "", viewId = "", className = "Button", depth = 3),
-            NodeSnapshot(text = "Поділитися профілем", contentDescription = "", viewId = "", className = "Button", depth = 3)
+            NodeSnapshot(text = "Поділитися профілем", contentDescription = "", viewId = "", className = "Button", depth = 3),
+            NodeSnapshot(text = "Цікаве", contentDescription = "Цікаве", viewId = "q78", className = "TextView", depth = 4),
+            NodeSnapshot(text = "Вхідні", contentDescription = "Вхідні", viewId = "q7b", className = "TextView", depth = 4)
         )
         assertEquals(TikTokScreenMode.PROFILE, ShortFormBlocker.classifyTikTokScreen(profileSnapshots))
         assertTrue(ShortFormBlocker.shouldAllowTikTokScreen(TikTokScreenMode.PROFILE, nowElapsedMs = 1_000L, dmSessionValidUntilMs = 0L))
