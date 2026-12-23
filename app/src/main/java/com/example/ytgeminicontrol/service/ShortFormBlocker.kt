@@ -11,6 +11,12 @@ enum class ShortFormPlatform {
     TIKTOK
 }
 
+enum class TikTokScreenMode {
+    FEED,
+    INBOX_OR_CHAT,
+    SINGLE_VIDEO_OR_OTHER
+}
+
 /**
  * Pure, unit-testable helper for detecting vertical short-form video platforms
  * (YouTube Shorts, Instagram Reels, TikTok) and Strict Mode protected Settings screens.
@@ -69,10 +75,174 @@ object ShortFormBlocker {
         "специальные возможности"
     )
 
+    private val TIKTOK_FEED_MARKERS: List<String> = listOf(
+        "для тебе",
+        "for you",
+        "рекомендации",
+        "слідкування",
+        "following",
+        "подписки",
+        "цікаве",
+        "explore",
+        "интересное"
+    )
+
+    private val TIKTOK_INBOX_CHAT_MARKERS: List<String> = listOf(
+        "вхідні",
+        "inbox",
+        "входящие",
+        "надіслати повідомлення",
+        "send a message",
+        "отправить сообщение",
+        "активність і нові підписники",
+        "системні сповіщення",
+        "system notifications",
+        "direct_chat",
+        "im_chat",
+        "chat_input",
+        "message_input"
+    )
+
     private const val MAX_NODES = 180
     private const val MAX_DEPTH = 14
     private const val MAX_CHILDREN_PER_NODE = 32
     private const val MAX_TEXT_LENGTH = 200
+
+    fun classifyTikTokScreen(snapshots: List<NodeSnapshot>): TikTokScreenMode {
+        if (snapshots.isEmpty()) return TikTokScreenMode.FEED
+        if (isTikTokFeedScreen(snapshots)) return TikTokScreenMode.FEED
+        if (isTikTokInboxOrChat(snapshots)) return TikTokScreenMode.INBOX_OR_CHAT
+        return TikTokScreenMode.SINGLE_VIDEO_OR_OTHER
+    }
+
+    fun isTikTokFeedScreen(snapshots: List<NodeSnapshot>): Boolean {
+        for (node in snapshots) {
+            val text = node.text
+            val desc = node.contentDescription
+            if (TIKTOK_FEED_MARKERS.any { m ->
+                    text.equals(m, ignoreCase = true) || desc.equals(m, ignoreCase = true)
+                }
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun isTikTokInboxOrChat(snapshots: List<NodeSnapshot>): Boolean {
+        for (node in snapshots) {
+            val id = node.viewId
+            val text = node.text
+            val desc = node.contentDescription
+            if (TIKTOK_INBOX_CHAT_MARKERS.any { m ->
+                    id.contains(m, ignoreCase = true) ||
+                        text.contains(m, ignoreCase = true) ||
+                        desc.contains(m, ignoreCase = true)
+                }
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun shouldAllowTikTokScreen(
+        mode: TikTokScreenMode,
+        nowElapsedMs: Long,
+        dmSessionValidUntilMs: Long
+    ): Boolean = when (mode) {
+        TikTokScreenMode.INBOX_OR_CHAT -> true
+        TikTokScreenMode.SINGLE_VIDEO_OR_OTHER -> nowElapsedMs < dmSessionValidUntilMs
+        TikTokScreenMode.FEED -> false
+    }
+
+    /**
+     * Finds a visible tab/button matching [labels] (exact, case-insensitive) or [viewIdHints]
+     * and dispatches `ACTION_CLICK` on it (or its nearest clickable ancestor).
+     */
+    fun clickMatchingTab(
+        rootNode: AccessibilityNodeInfo?,
+        labels: List<String>,
+        viewIdHints: List<String> = emptyList()
+    ): Boolean {
+        if (rootNode == null) return false
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>(48)
+        queue.addLast(rootNode to 0)
+        var visited = 0
+        var targetNode: AccessibilityNodeInfo? = null
+
+        while (queue.isNotEmpty() && visited < MAX_NODES) {
+            val (node, depth) = queue.removeFirst()
+            val isRoot = (node === rootNode)
+            visited++
+
+            val visible = runCatching { node.isVisibleToUser }.getOrDefault(true)
+            if (visible) {
+                val text = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val viewId = node.viewIdResourceName?.substringAfterLast('/').orEmpty()
+
+                val matchesId = viewIdHints.isNotEmpty() &&
+                    viewIdHints.any { viewId.equals(it, ignoreCase = true) || viewId.contains(it, ignoreCase = true) }
+                val matchesLabel = labels.any { lbl ->
+                    text.equals(lbl, ignoreCase = true) || desc.equals(lbl, ignoreCase = true)
+                }
+
+                if (matchesId || matchesLabel) {
+                    targetNode = node
+                    break
+                }
+
+                if (depth < MAX_DEPTH) {
+                    val childCount = node.childCount.coerceAtMost(MAX_CHILDREN_PER_NODE)
+                    for (i in 0 until childCount) {
+                        val child = node.getChild(i) ?: continue
+                        if (visited + queue.size < MAX_NODES) {
+                            queue.addLast(child to (depth + 1))
+                        } else {
+                            safeRecycle(child)
+                        }
+                    }
+                }
+            }
+
+            if (!isRoot) {
+                safeRecycle(node)
+            }
+        }
+
+        while (queue.isNotEmpty()) {
+            val (remaining, _) = queue.removeFirst()
+            if (remaining !== rootNode) {
+                safeRecycle(remaining)
+            }
+        }
+
+        val found = targetNode ?: return false
+        var clicked = false
+        var cursor: AccessibilityNodeInfo? = found
+        var hops = 0
+        while (cursor != null && hops < 5) {
+            if (cursor.isClickable) {
+                clicked = runCatching { cursor.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+                    .getOrDefault(false)
+                if (clicked) break
+            }
+            val nextParent = runCatching { cursor.parent }.getOrNull()
+            if (cursor !== found && cursor !== rootNode) {
+                safeRecycle(cursor)
+            }
+            cursor = nextParent
+            hops++
+        }
+        if (cursor != null && cursor !== found && cursor !== rootNode) {
+            safeRecycle(cursor)
+        }
+        if (found !== rootNode) {
+            safeRecycle(found)
+        }
+        return clicked
+    }
 
     fun isTikTokPackage(packageName: String?): Boolean =
         packageName != null && packageName in TIKTOK_PACKAGES

@@ -102,6 +102,9 @@ class YouTubeAccessibilityService : AccessibilityService() {
     private var strictModeUnlockedUntilMs: Long = 0L
 
     @Volatile
+    private var tikTokDmSessionValidUntilMs: Long = 0L
+
+    @Volatile
     private var inFlightVideoKey: String? = null
 
     @Volatile
@@ -282,36 +285,61 @@ class YouTubeAccessibilityService : AccessibilityService() {
         val activeOther = findActiveNonYouTubeWindow()
         if (activeOther != null) {
             val (otherPkg, otherRoot) = activeOther
-            val snapshots = try {
-                ShortFormBlocker.collectSnapshots(otherRoot)
-            } catch (_: Exception) {
-                emptyList()
-            } finally {
-                nodeFinder.safeRecycle(otherRoot)
-            }
-
-            clearActiveSession(flushPending = true)
-
-            when {
-                otherPkg == ShortFormBlocker.SETTINGS_PACKAGE -> {
-                    clearShortFormSession(flushPending = true)
-                    clearShortFormBlockedState()
-                    handleSettingsStrictMode(snapshots)
-                    return
+            try {
+                val snapshots = try {
+                    ShortFormBlocker.collectSnapshots(otherRoot)
+                } catch (_: Exception) {
+                    emptyList()
                 }
-                ShortFormBlocker.isTikTokPackage(otherPkg) -> {
-                    handleShortFormWindow(ShortFormPlatform.TIKTOK, today)
-                    return
-                }
-                otherPkg == ShortFormBlocker.INSTAGRAM_PACKAGE -> {
-                    if (ShortFormBlocker.isInstagramReels(snapshots)) {
-                        handleShortFormWindow(ShortFormPlatform.INSTAGRAM_REELS, today)
-                    } else {
+
+                clearActiveSession(flushPending = true)
+
+                when {
+                    otherPkg == ShortFormBlocker.SETTINGS_PACKAGE -> {
                         clearShortFormSession(flushPending = true)
                         clearShortFormBlockedState()
+                        handleSettingsStrictMode(snapshots)
+                        return
                     }
-                    return
+                    ShortFormBlocker.isTikTokPackage(otherPkg) -> {
+                        val ttMode = ShortFormBlocker.classifyTikTokScreen(snapshots)
+                        val nowElapsed = SystemClock.elapsedRealtime()
+                        when (ttMode) {
+                            TikTokScreenMode.INBOX_OR_CHAT -> {
+                                tikTokDmSessionValidUntilMs = nowElapsed + TIKTOK_DM_SESSION_WINDOW_MS
+                            }
+                            TikTokScreenMode.FEED -> {
+                                tikTokDmSessionValidUntilMs = 0L
+                            }
+                            TikTokScreenMode.SINGLE_VIDEO_OR_OTHER -> {
+                                if (nowElapsed < tikTokDmSessionValidUntilMs) {
+                                    tikTokDmSessionValidUntilMs = nowElapsed + TIKTOK_DM_SESSION_WINDOW_MS
+                                }
+                            }
+                        }
+
+                        if (ShortFormBlocker.shouldAllowTikTokScreen(ttMode, nowElapsed, tikTokDmSessionValidUntilMs)) {
+                            clearShortFormSession(flushPending = true)
+                            clearShortFormBlockedState()
+                            Log.d(TAG, "TikTok allowed in mode=$ttMode (DM/Inbox)")
+                            return
+                        }
+
+                        handleShortFormWindow(ShortFormPlatform.TIKTOK, today, otherRoot)
+                        return
+                    }
+                    otherPkg == ShortFormBlocker.INSTAGRAM_PACKAGE -> {
+                        if (ShortFormBlocker.isInstagramReels(snapshots)) {
+                            handleShortFormWindow(ShortFormPlatform.INSTAGRAM_REELS, today, otherRoot)
+                        } else {
+                            clearShortFormSession(flushPending = true)
+                            clearShortFormBlockedState()
+                        }
+                        return
+                    }
                 }
+            } finally {
+                nodeFinder.safeRecycle(otherRoot)
             }
         }
 
@@ -577,8 +605,16 @@ class YouTubeAccessibilityService : AccessibilityService() {
         )
         when (decision) {
             is LimitDecision.Block -> {
-                setBlockedState(videoInfo.cacheKey, decision.message)
-                enforceBlock(decision.message)
+                if (videoInfo.isShorts) {
+                    enforceShortFormBlock(
+                        platform = ShortFormPlatform.YOUTUBE_SHORTS,
+                        limitMinutes = latestSettings.shortFormDailyLimitMinutes,
+                        activeRoot = null
+                    )
+                } else {
+                    setBlockedState(videoInfo.cacheKey, decision.message)
+                    enforceBlock(decision.message)
+                }
                 clearActiveSession(flushPending = true)
             }
             is LimitDecision.Allow -> {
@@ -930,19 +966,10 @@ class YouTubeAccessibilityService : AccessibilityService() {
 
     private suspend fun handleShortFormWindow(
         platform: ShortFormPlatform,
-        today: String
+        today: String,
+        activeRoot: AccessibilityNodeInfo? = null
     ) {
         if (platform == ShortFormPlatform.NONE) return
-
-        // If user dismissed the short-form overlay for this exact platform, avoid re-opening loop
-        if (lastShortFormBlockedPlatform == platform && dismissedShortFormPlatform == platform) {
-            return
-        }
-        if (lastShortFormBlockedPlatform != ShortFormPlatform.NONE &&
-            lastShortFormBlockedPlatform != platform
-        ) {
-            clearShortFormBlockedState()
-        }
 
         val settings = currentSettings
         val stats = checkDailyLimitUseCase.getTodayStats(
@@ -962,7 +989,7 @@ class YouTubeAccessibilityService : AccessibilityService() {
         ) {
             clearShortFormSession(flushPending = true)
             lastShortFormBlockedPlatform = platform
-            enforceShortFormBlock(platform, settings.shortFormDailyLimitMinutes)
+            enforceShortFormBlock(platform, settings.shortFormDailyLimitMinutes, activeRoot)
             return
         }
 
@@ -1138,7 +1165,8 @@ class YouTubeAccessibilityService : AccessibilityService() {
 
     private suspend fun enforceShortFormBlock(
         platform: ShortFormPlatform,
-        limitMinutes: Int
+        limitMinutes: Int,
+        activeRoot: AccessibilityNodeInfo? = null
     ) {
         val now = SystemClock.elapsedRealtime()
         while (true) {
@@ -1166,29 +1194,51 @@ class YouTubeAccessibilityService : AccessibilityService() {
             localizedString(R.string.overlay_short_form_exceeded_msg, limitMinutes)
         }
 
-        val settingsSnapshot = currentSettings
-        val shouldSkipOverlay = dismissedShortFormPlatform == platform
-        mainHandler.post {
-            if (!blockOverlayManager.isShowing || platform == ShortFormPlatform.TIKTOK) {
-                val action = if (platform == ShortFormPlatform.TIKTOK) {
-                    GLOBAL_ACTION_HOME
-                } else {
-                    GLOBAL_ACTION_BACK
-                }
-                performGlobalAction(action)
+        val prevToast = lastToastMs.get()
+        if ((prevToast == 0L || now - prevToast >= TOAST_COOLDOWN_MS) &&
+            lastToastMs.compareAndSet(prevToast, now)
+        ) {
+            mainHandler.post {
+                Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
             }
-            if (!shouldSkipOverlay) {
-                blockOverlayManager.show(
-                    message = message,
-                    themeMode = settingsSnapshot.themeMode,
-                    languageTag = settingsSnapshot.languageTag
-                )
-            }
-            Log.d(
-                TAG,
-                "enforceShortFormBlock platform=$platform limit=${limitMinutes}m skippedOverlay=$shouldSkipOverlay"
-            )
         }
+
+        val clickedTab = when (platform) {
+            ShortFormPlatform.TIKTOK -> ShortFormBlocker.clickMatchingTab(
+                rootNode = activeRoot,
+                labels = listOf("Вхідні", "Inbox", "Входящие")
+            )
+            ShortFormPlatform.INSTAGRAM_REELS -> ShortFormBlocker.clickMatchingTab(
+                rootNode = activeRoot,
+                labels = listOf("Головна", "Home", "Главная"),
+                viewIdHints = listOf("feed_tab")
+            )
+            ShortFormPlatform.YOUTUBE_SHORTS -> {
+                val ytRoot = activeRoot ?: findYouTubeWindowRoot()
+                try {
+                    ShortFormBlocker.clickMatchingTab(
+                        rootNode = ytRoot,
+                        labels = listOf("Головна", "Home", "Главная")
+                    )
+                } finally {
+                    if (activeRoot == null && ytRoot != null) {
+                        nodeFinder.safeRecycle(ytRoot)
+                    }
+                }
+            }
+            ShortFormPlatform.NONE -> false
+        }
+
+        if (!clickedTab) {
+            mainHandler.post {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+        }
+
+        Log.d(
+            TAG,
+            "enforceShortFormBlock platform=$platform limit=${limitMinutes}m clickedTab=$clickedTab fallbackBack=${!clickedTab}"
+        )
     }
 
     private fun isShortFormPlatformStillForeground(platform: ShortFormPlatform): Boolean {
@@ -1489,7 +1539,8 @@ class YouTubeAccessibilityService : AccessibilityService() {
         private const val WATCH_FLUSH_THRESHOLD_SECONDS = 30L
         private const val SOFT_REMINDER_THRESHOLD_SECONDS = 300L
         private const val BLOCK_COOLDOWN_MS = 400L
-        private const val SHORT_FORM_BLOCK_COOLDOWN_MS = 2_000L
+        private const val SHORT_FORM_BLOCK_COOLDOWN_MS = 450L
+        private const val TIKTOK_DM_SESSION_WINDOW_MS = 10L * 60L * 1000L
         private const val STRICT_MODE_PROMPT_COOLDOWN_MS = 1_000L
         private const val STRICT_MODE_UNLOCK_WINDOW_MS = 2L * 60L * 1000L
         private const val BACK_ACTION_COOLDOWN_MS = 2_500L

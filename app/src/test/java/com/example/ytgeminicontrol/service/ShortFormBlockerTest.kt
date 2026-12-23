@@ -209,4 +209,31 @@ class ShortFormBlockerTest {
         assertFalse(ShortFormBlocker.shouldEnforceStrictMode(noPin, nowMs = now, bypassUntilMs = 0L))
         assertFalse(ShortFormBlocker.shouldEnforceStrictMode(unlocked, nowMs = now, bypassUntilMs = 0L))
     }
+
+    @Test
+    fun `classifyTikTokScreen separates For You feed from Inbox and DM shared videos`() {
+        val feedSnapshots = listOf(
+            NodeSnapshot(text = "Для тебе", contentDescription = "", viewId = "", className = "TextView", depth = 2),
+            NodeSnapshot(text = "Вхідні", contentDescription = "", viewId = "", className = "TextView", depth = 2)
+        )
+        assertEquals(TikTokScreenMode.FEED, ShortFormBlocker.classifyTikTokScreen(feedSnapshots))
+
+        val inboxSnapshots = listOf(
+            NodeSnapshot(text = "Вхідні", contentDescription = "", viewId = "", className = "TextView", depth = 2),
+            NodeSnapshot(text = "Системні сповіщення", contentDescription = "", viewId = "", className = "TextView", depth = 3)
+        )
+        assertEquals(TikTokScreenMode.INBOX_OR_CHAT, ShortFormBlocker.classifyTikTokScreen(inboxSnapshots))
+
+        val dmVideoSnapshots = listOf(
+            NodeSnapshot(text = "@friend", contentDescription = "", viewId = "title", className = "TextView", depth = 3),
+            NodeSnapshot(text = "", contentDescription = "Назад", viewId = "back_btn", className = "ImageView", depth = 2)
+        )
+        assertEquals(TikTokScreenMode.SINGLE_VIDEO_OR_OTHER, ShortFormBlocker.classifyTikTokScreen(dmVideoSnapshots))
+
+        // DM shared video allowed only when user came from Inbox/Chat, whereas Feed is always blocked
+        assertTrue(ShortFormBlocker.shouldAllowTikTokScreen(TikTokScreenMode.INBOX_OR_CHAT, nowElapsedMs = 1_000L, dmSessionValidUntilMs = 0L))
+        assertTrue(ShortFormBlocker.shouldAllowTikTokScreen(TikTokScreenMode.SINGLE_VIDEO_OR_OTHER, nowElapsedMs = 1_000L, dmSessionValidUntilMs = 60_000L))
+        assertFalse(ShortFormBlocker.shouldAllowTikTokScreen(TikTokScreenMode.SINGLE_VIDEO_OR_OTHER, nowElapsedMs = 1_000L, dmSessionValidUntilMs = 0L))
+        assertFalse(ShortFormBlocker.shouldAllowTikTokScreen(TikTokScreenMode.FEED, nowElapsedMs = 1_000L, dmSessionValidUntilMs = 60_000L))
+    }
 }
