@@ -1,97 +1,78 @@
-<div align="center">
-
-[English](README.md) | **Українська**
-
 # FocusTube
 
-**Мінімалістичний приватний Android-захисник фокусу для YouTube, Shorts, Instagram Reels і TikTok.**
+> **Усвідомлений контроль YouTube та коротких відео для Android і браузера на ПК.**  
+> Спокійний wellness-дизайн (*Warm Sand & Sage* / *Evening Calm*), безлімітний навчальний контент, денний ліміт лише для розваг, окреме блокування Shorts/TikTok і підтримка 6 AI-провайдерів (за замовчуванням: **Gemini `gemini-3.5-flash-lite`**).
 
-[![Android CI](https://github.com/nazarbuliga/yt-control/actions/workflows/android-ci.yml/badge.svg)](https://github.com/nazarbuliga/yt-control/actions/workflows/android-ci.yml)
-![Platform](https://img.shields.io/badge/Android-8.0%2B%20%28API%2026%E2%80%9335%29-3DDC84?logo=android&logoColor=white)
-![Kotlin](https://img.shields.io/badge/Kotlin-Compose%20%2B%20Material%203-7F52FF?logo=kotlin&logoColor=white)
-![Languages](https://img.shields.io/badge/Languages-EN%20%7C%20UK%20%7C%20RU-blue)
-
-**[⬇️ Завантажити останній APK](https://github.com/nazarbuliga/yt-control/releases/latest)**
-
-</div>
+**Мови:** [English](README.md) | Українська
 
 ---
 
-## Скріншоти / Демо
+## Структура репозиторію
 
-| Огляд і статус захисту | Правила та списки каналів | Налаштування AI і ML | Оверлей блокування |
-| :---: | :---: | :---: | :---: |
-| ![FocusTube Overview](docs/assets/overview.png) | ![FocusTube Rules](docs/assets/rules.png) | ![FocusTube Settings](docs/assets/settings.png) | ![FocusTube Blocking Overlay](docs/assets/overlay.png) |
+FocusTube — це монорепо з **незалежними CI/CD-білдами** для Android-додатка та браузерного розширення:
 
----
-
-## Основні можливості
-
-- **YouTube + блокування коротких відео:** моніторинг **YouTube** (`com.google.android.youtube`), **YouTube Shorts**, **Instagram Reels** (`com.instagram.android`) та **TikTok** (`com.zhiliaoapp.musically`, `com.ss.android.ugc.trill`). **Вхідні / DM** і **Профіль** у TikTok залишаються доступними завжди (через текстові маркери та стан `isSelected` нижньої вкладки), а перемикач **«Дозволити відео з повідомлень у TikTok»** окремо дозволяє дивитися відео, відкриті з чатів DM, при заблокованій стрічці.
-- **Суворі денні ліміти з 24-годинним блокуванням:**
-  - Звичайні відео YouTube: **`0 с` (суворий AI-режим)**, **`60`**, **`75`**, **`90`**, **`105`** або **`120` хв**. У режимі **`0 с`** працює гібридна фільтрація (правила → кеш → опційний ONNX ML → AI) і освітні відео залишаються доступними; при **`60`–`120` хв** працює режим **чистого денного таймера** (без AI-класифікації до вичерпання ліміту).
-  - Короткі відео (Shorts, Reels, TikTok — спільний ліміт): **`0` (блокувати все)**, **`15`**, **`30`**, **`45`** або **`60` хв**.
-  - Зміни блокуються на **24 години**, щоб не можна було імпульсивно підняти ліміт під час скролу.
-- **Гібридна багаторівнева AI-фільтрація:**
-  1. **Локальні правила та кеш (0 токенів):** миттєве блокування Shorts, білий/чорний списки каналів (Room), LRU-кеш у пам'яті (200 записів) та Room-кеш (30 днів, до 4 000 записів).
-  2. **Опційний офлайн ONNX ML-класифікатор (`ml/`):** квантована модель `intfloat/multilingual-e5-small` (INT8) + логістична регресія прямо на пристрої (`LocalVideoClassifier`). Невпевнені випадки передаються до хмарного AI.
-  3. **Хмарний AI (BYOK):** за замовчуванням **Gemini 3.5 Flash Lite** (`gemini-3.5-flash-lite` з fallback на `gemini-flash-latest`), а також підтримка **OpenAI**, **Groq**, **OpenRouter**, **DeepSeek** і **Claude** з кастомними моделями. Усі ключі шифруються через **Android Keystore (`AES/GCM/NoPadding`)**.
-  4. **Опційний `CLOUD_PRO` проксі (`proxy/`):** готовий до деплою Cloudflare Worker + D1-кеш + Stripe webhooks + HMAC-SHA256 JWT *(білінг в Android зараз використовує заглушку `MockBillingRepository` і повертає `FREE`; BYOK та локальний ML завжди безкоштовні)*.
-- **Strict Mode і м'які нагадування:**
-  - Під час активного 24-годинного блокування й увімкненого PIN-коду FocusTube захищає власні екрани **Про програму** (`App info`) та **Спеціальні можливості** (`Accessibility`) у системних налаштуваннях Android (вірний PIN дає **2 хвилини** тимчасового доступу).
-  - Раз на добу, коли до вичерпання ліміту (для лімітів `> 5` хв) лишається `≤ 5` хв, надсилається м'яке нагадування (`SoftReminderNotifier`, із fallback на Toast якщо немає `POST_NOTIFICATIONS`).
-- **Панель фокусу та експорт CSV:** компактна статистика переглядів і кнопка експорту `video_cache` у CSV (`title,channel,allow,category`, захищено від formula injection) для тренування власної ML-моделі.
-- **Локалізація та теми:** **Українська (`uk`)**, **English (`en`)**, **Русский (`ru`)**; світла / темна / системна тема Material 3.
+| Компонент | Шлях | Призначення | CI Workflow |
+| --- | --- | --- | --- |
+| **Android-додаток** | [`app/`](app/) | Kotlin + Jetpack Compose (Material 3), Room, Hilt, ONNX ML, 0 мс захист Налаштувань, R8 `perf` APK | [android-ci.yml](.github/workflows/android-ci.yml) |
+| **Розширення для браузера** | [`extension/`](extension/) | Zero-build Manifest V3 для Chrome / Edge / Brave і десктопного YouTube PWA | [extension-ci.yml](.github/workflows/extension-ci.yml) |
+| **Локальна ML-модель** | [`ml/`](ml/) | Скрипти й матеріали для офлайн ONNX-класифікатора | — |
+| **Cloudflare Proxy** | [`proxy/`](proxy/) | Опційний Cloudflare Worker проксі | — |
 
 ---
 
-## Швидке налаштування
+## Основні можливості (Android + Браузер)
 
-1. **Встанови APK** із [GitHub Releases](https://github.com/nazarbuliga/yt-control/releases/latest) (або збери з вихідного коду).
-2. **Увімкни сервіс доступності:** **Огляд** → **Увімкнути захист** → **FocusTube YouTube Guard**.
-   - **Android 13+ («Обмежене налаштування»):** якщо перемикач сірий, відкрий **Про програму** (`App info`) → меню **⋮** у правому верхньому куті → **Дозволити обмежені налаштування**, потім повернися у **Спеціальні можливості** та ввімкни сервіс.
-3. **Дозволь «Показувати поверх інших додатків»** *(рекомендовано)* — для повноекранного оверлею блокування поверх YouTube та PiP.
-4. **Надай доступ до сповіщень** *(опційно, рекомендовано)* — `MediaSession` дає точні назви відео, канали (навіть на підписках) і статус паузи лише для YouTube.
-5. **Налаштуй фільтрацію:** встав власний API-ключ у **Налаштування → ШІ-провайдер і API-ключ** та/або завантаж модель із релізу [`ml-v1`](https://github.com/nazarbuliga/yt-control/releases/tag/ml-v1) і ввімкни **Локальний ML-фільтр (офлайн)** (див. [`ml/README.md`](ml/README.md)).
-6. **Задай ліміти, PIN та правила каналів** у вкладках **Правила** й **Налаштування**.
+- **Денний ліміт лише для розваг:**
+  - Усі не-Shorts **`ENTERTAINMENT`** відео (включно з AI/ML та чорним списком) вільно грають, доки є ліміт, і блокуються лише після його вичерпання спокійним оверлеєм.
+  - **`EDUCATION`** відео **завжди безлімітні** і **ніколи не витрачають** ліміт розваг.
+  - При помилках мережі або HTTP 429 діє безпечний fail-open.
+- **Окремий контроль Shorts / TikTok:** приховує полиці/вкладки Shorts у браузері або блокує YouTube Shorts, Instagram Reels і TikTok на Android окремо від основного ліміту.
+- **Спокійний wellness-інтерфейс:** світла тема *Warm Sand & Sage* і темна *Evening Calm*, великий круговий **Hero-таймер** залишку розваг, 3 картки статистики (**Навчання** виділено як `∞ Без ліміту`) та локалізація **UK / EN / RU**.
+- **Пароль від 8 символів:** захищає ліміти, правила та налаштування (salted SHA-256). На Android працює **0 мс синхронний захист Налаштувань, дозволів і видалення** (активний завжди при увімкненому паролі + закриття розділів *Спеціальний доступ / Усі додатки* при 24h-замку).
+- **6 AI-провайдерів** (однаково на телефоні й у браузері): **Gemini** (`gemini-3.5-flash-lite`), **OpenAI** (`gpt-4.1-mini`), **Groq** (`llama-3.1-8b-instant`), **OpenRouter** (`google/gemini-2.5-flash-lite`), **DeepSeek** (`deepseek-chat`), **Claude** (`claude-3-5-haiku-latest`).
 
 ---
 
-## Збірка з вихідного коду
+## Встановлення — Android (APK)
 
-Потрібні **JDK 17 або 21**, **Android SDK 35**, **Gradle 8.9+** і файл `local.properties` зі шляхом до SDK (`sdk.dir=...`).
-*(Скрипт `gradlew` не зберігається в репозиторії — використовуй локальний `gradle` або один раз згенеруй wrapper.)*
+### Варіант А: Зібраний APK з GitHub Actions
+1. Відкрий вкладку **Actions** → останній успішний запуск **Android CI**.
+2. Завантаж артефакт **`app-debug-apk`** і розпакуй `app-debug.apk`.
+3. Перекинь на телефон та встанови (дозволь *Встановлення з невідомих джерел*).
 
+> **Для максимальної плавності (120 Гц):** локально збирай саме R8-мініфіковану **`perf`**-версію (`app-perf.apk`) — вона у 3–5 разів плавніша за `debug`.
+
+### Варіант Б: Локальний білд `perf` APK (рекомендовано)
 ```bash
-# Варіант A: напряму через Gradle 8.9+
-gradle lint testDebugUnitTest assembleDebug
-
-# Варіант B: згенерувати wrapper і запустити збірку
-gradle wrapper --gradle-version 8.9
-./gradlew lint testDebugUnitTest assembleDebug
-
-# Збірка оптимізованого perf APK (R8, підписаний debug-ключем)
-./gradlew assemblePerf
+./gradlew installPerf
+```
+Або збери файл (`./gradlew assemblePerf` → `app/build/outputs/apk/perf/app-perf.apk`) і встанови через:
+```bash
+adb install -r app/build/outputs/apk/perf/app-perf.apk
 ```
 
-Готовий APK: `app/build/outputs/apk/debug/app-debug.apk`.
+### Перше налаштування на телефоні
+1. Увімкни **Спеціальні можливості** (*Налаштування → Спеціальні можливості → FocusTube*).
+2. Надай дозвіл **Поверх інших додатків** (для оверлею паузи) та, за бажанням, **Доступ до сповіщень**.
+3. У **Налаштування → AI та офлайн-фільтр** встав свій ключ із [Google AI Studio](https://aistudio.google.com/apikey) або вибери іншого провайдера.
+4. Задай **пароль від 8 символів** у розділі **Безпека та блокування паролем**.
 
 ---
 
-## Приватність і дозволи
+## Встановлення — Розширення для браузера (Chrome / Edge / Brave)
 
-- Жодної аналітики, реклами чи телеметрії.
-- **`BIND_ACCESSIBILITY_SERVICE`** — обмежено лише 5 пакетами (`youtube`, `instagram`, обидва пакети `tiktok` та `com.android.settings` для Strict Mode). Інші додатки, паролі та клавіатура не зчитуються.
-- **`BIND_NOTIFICATION_LISTENER_SERVICE`** *(опційно)* — читає лише метадані активної `MediaSession` YouTube.
-- **Безпека даних:** ключі шифруються через **Android Keystore (`AES/GCM/NoPadding`)**, `android:allowBackup="false"`, у `proxy/` кешується лише SHA-256 хеш нормалізованих метаданих без історії користувача.
+1. Завантаж репозиторій або розпакуй артефакт **`focustube-extension-zip`** зі вкладки **Actions → Extension CI**.
+2. Відкрий **`chrome://extensions`** (або **`edge://extensions`** / **`brave://extensions`**).
+3. Увімкни **Режим розробника (Developer mode)** справа вгорі.
+4. Натисни **Завантажити розпаковане (Load unpacked)** і вибери папку **`extension/`**.
+5. *(Для десктопного YouTube PWA)* Переконайся, що YouTube-додаток встановлено з **того самого браузера й профілю**, і перезапусти вікно YouTube. Розширення працює на `www.youtube.com`, `youtube.com` та `m.youtube.com`.
+6. *(Проти обходу)* У **Деталях** розширення увімкни **Дозволити в режимі інкогніто**.
+7. Натисни на іконку FocusTube → **Налаштування → AI-фільтр** → встав ключ із [Google AI Studio](https://aistudio.google.com/apikey) і натисни **Перевірити**.
 
 ---
 
-## Документація
+## Окремі перевірки та CI/CD
 
-- Повна технічна документація, дерево проєкту й Troubleshooting: [`README.md`](README.md) (English)
-- Технічний аудит (історичний знімок до v1.0): [`docs/AUDIT_REPORT.md`](docs/AUDIT_REPORT.md)
-- Звіт про спринт (short-form, Strict Mode, dashboard, CSV, proxy): [`docs/MORNING_REPORT.md`](docs/MORNING_REPORT.md)
-- План монетизації: [`docs/MONETIZATION_PLAN.md`](docs/MONETIZATION_PLAN.md)
-- Офлайн ONNX ML-пайплайн: [`ml/README.md`](ml/README.md)
-- Cloudflare Worker проксі: [`proxy/README.md`](proxy/README.md)
+Зміни в `extension/` **не запускають** Gradle-білд Android, а зміни в `app/` — CI розширення.
+- Android: `./gradlew testDebugUnitTest lintDebug assemblePerf`
+- Розширення: `node --check extension/*.js` + валідація `extension/manifest.json`.
