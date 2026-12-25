@@ -113,11 +113,11 @@
     <string name="settings_limit_desc">Educational and self-improvement content stays unlimited.</string>
     <string name="settings_limit_locked_until">Changes available in %1$s</string>
 
-    <!-- Settings tab: PIN -->
-    <string name="settings_pin_title">PIN lock (optional)</string>
-    <string name="settings_pin_desc">Protects raising limits and disabling restrictions from impulsive changes.</string>
-    <string name="settings_pin_disable">Disable PIN</string>
-    <string name="settings_pin_placeholder">4 digits</string>
+    <!-- Settings tab: Password -->
+    <string name="settings_pin_title">Password lock (optional)</string>
+    <string name="settings_pin_desc">Protects raising limits, disabling restrictions, and FocusTube\'s permissions (Accessibility, Notification Access, Display over other apps, App info, and uninstall). When a daily limit lock is active, Special Access sections also require the password.</string>
+    <string name="settings_pin_disable">Disable password</string>
+    <string name="settings_pin_placeholder">At least 8 characters</string>
 
     <!-- Settings tab: Stored data -->
     <string name="settings_data_title">Stored data on device</string>
@@ -132,9 +132,9 @@
     <string name="dialog_clear_cache_msg">Rewatched videos will need to be classified again.</string>
     <string name="dialog_clear_log_title">Clear check history?</string>
     <string name="dialog_clear_log_msg">All entries from the recent checks log will be deleted.</string>
-    <string name="dialog_pin_title">Enter PIN</string>
+    <string name="dialog_pin_title">Enter password</string>
     <string name="dialog_pin_msg">Confirmation is required to change restrictions.</string>
-    <string name="dialog_pin_error">Incorrect PIN</string>
+    <string name="dialog_pin_error">Incorrect password</string>
     <string name="dialog_limit_lock_title">Lock daily limit for 24 hours?</string>
     <string name="dialog_limit_lock_msg">Are you sure you want to set the limit to %1$s? This setting cannot be changed for 24 hours.</string>
 
@@ -153,9 +153,9 @@
     <string name="msg_shorts_disabled">Shorts blocking disabled</string>
     <string name="msg_local_ml_enabled">Local ML filter enabled</string>
     <string name="msg_local_ml_disabled">Local ML filter disabled</string>
-    <string name="msg_pin_invalid">PIN must be 4 digits</string>
-    <string name="msg_pin_enabled">PIN protection enabled</string>
-    <string name="msg_pin_disabled">PIN protection disabled</string>
+    <string name="msg_pin_invalid">Password must be at least 8 characters</string>
+    <string name="msg_pin_enabled">Password protection enabled</string>
+    <string name="msg_pin_disabled">Password protection disabled</string>
     <string name="msg_channel_added_whitelist">Channel \"%1$s\" added to whitelist</string>
     <string name="msg_channel_added_blacklist">Channel \"%1$s\" added to blacklist</string>
     <string name="msg_rule_removed">Rule deleted</string>
@@ -191,13 +191,13 @@
     <string name="reminder_short_form_title">Short-form limit almost reached</string>
     <string name="reminder_short_form_body">About %1$d min of Shorts, Reels, or TikTok left today.</string>
 
-    <!-- Strict Mode PIN overlay -->
-    <string name="strict_mode_pin_title">Strict Mode active</string>
-    <string name="strict_mode_pin_desc">A 24-hour lock is active. Enter your PIN to change FocusTube settings.</string>
-    <string name="strict_mode_pin_hint">4-digit PIN</string>
+    <!-- Strict Mode password overlay -->
+    <string name="strict_mode_pin_title">Protection active</string>
+    <string name="strict_mode_pin_desc">Enter your password to access FocusTube settings, permissions, or Special Access.</string>
+    <string name="strict_mode_pin_hint">Password</string>
     <string name="strict_mode_pin_unlock">Unlock</string>
     <string name="strict_mode_pin_cancel">Leave settings</string>
-    <string name="strict_mode_pin_error">Incorrect PIN</string>
+    <string name="strict_mode_pin_error">Incorrect password</string>
 
     <!-- Short-form overlay -->
     <string name="overlay_short_form_exceeded_msg">Daily short-form limit (%1$d min) has been reached. Take a break until tomorrow.</string>
@@ -241,6 +241,6 @@
     <string name="settings_section_limits">Daily limits &amp; rhythm</string>
     <string name="settings_section_limits_summary">%1$s · Shorts %2$s</string>
     <string name="settings_section_ai">AI &amp; offline filter</string>
-    <string name="settings_section_security">Safety &amp; PIN lock</string>
+    <string name="settings_section_security">Safety &amp; password lock</string>
     <string name="settings_section_data">Data &amp; export</string>
 </resources>

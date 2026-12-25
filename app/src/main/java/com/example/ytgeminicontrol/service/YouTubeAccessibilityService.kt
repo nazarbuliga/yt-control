@@ -97,6 +97,10 @@ class YouTubeAccessibilityService : AccessibilityService() {
     private val lastStatsMs = AtomicLong(0L)
     private val lastShortFormActionMs = AtomicLong(0L)
     private val lastStrictModePromptMs = AtomicLong(0L)
+    private val lastSettingsRootScanMs = AtomicLong(0L)
+
+    @Volatile
+    private var cachedOwnAppLabel: String = ShortFormBlocker.DEFAULT_OWN_APP_LABEL
 
     @Volatile
     private var currentSettings: AppSettings = AppSettings()
@@ -193,6 +197,8 @@ class YouTubeAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        cachedOwnAppLabel = runCatching { getString(R.string.app_name) }
+            .getOrDefault(ShortFormBlocker.DEFAULT_OWN_APP_LABEL)
         settingsJob?.cancel()
         settingsJob = serviceScope.launch {
             preferences.settingsFlow.collect { settings ->
@@ -209,6 +215,19 @@ class YouTubeAccessibilityService : AccessibilityService() {
         // and any events while the Strict Mode PIN overlay is actively visible.
         if (pkg == packageName || blockOverlayManager.isPinOverlayShowing) return
         if (!ShortFormBlocker.isMonitoredPackage(pkg)) return
+
+        // 0 ms synchronous fast-path for Settings / PermissionController / PackageInstaller:
+        // bypasses debounceJob, debounceMs, coroutine launch, and getWindows() entirely.
+        if (ShortFormBlocker.isProtectedSettingsPackage(pkg)) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED
+            ) {
+                handleProtectedSettingsFastPath(pkg!!, event)
+            }
+            return
+        }
 
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
@@ -306,7 +325,7 @@ class YouTubeAccessibilityService : AccessibilityService() {
                     clearActiveSession(flushPending = true)
 
                     when {
-                        otherPkg == ShortFormBlocker.SETTINGS_PACKAGE -> {
+                        ShortFormBlocker.isProtectedSettingsPackage(otherPkg) -> {
                             clearShortFormSession(flushPending = true)
                             clearShortFormBlockedState()
                             val settings = currentSettings
@@ -321,7 +340,7 @@ class YouTubeAccessibilityService : AccessibilityService() {
                                 } catch (_: Exception) {
                                     emptyList()
                                 }
-                                handleSettingsStrictMode(snapshots)
+                                handleSettingsStrictMode(otherPkg, snapshots)
                             }
                             return
                         }
@@ -955,38 +974,91 @@ class YouTubeAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun handleSettingsStrictMode(snapshots: List<NodeSnapshot>) {
+    private fun handleProtectedSettingsFastPath(targetPackage: String, event: AccessibilityEvent) {
         val settings = currentSettings
         val nowMs = System.currentTimeMillis()
         if (!ShortFormBlocker.shouldEnforceStrictMode(settings, nowMs, strictModeUnlockedUntilMs)) {
             return
         }
-        val ownLabel = runCatching { getString(R.string.app_name) }
-            .getOrDefault(ShortFormBlocker.DEFAULT_OWN_APP_LABEL)
-        if (!ShortFormBlocker.isOwnAppSettingsScreen(
-                packageName = ShortFormBlocker.SETTINGS_PACKAGE,
-                snapshots = snapshots,
-                ownAppLabel = ownLabel,
-                ownPackageName = packageName
-            )
-        ) {
-            return
+        val blockSpecialAccess = ShortFormBlocker.shouldBlockSpecialAccessSections(
+            settings = settings,
+            nowMs = nowMs,
+            bypassUntilMs = strictModeUnlockedUntilMs
+        )
+        val ownLabel = cachedOwnAppLabel
+
+        val rawTexts = event.text
+        val eventTexts = if (rawTexts.isNullOrEmpty()) {
+            emptyList()
+        } else {
+            ArrayList<String>(rawTexts.size).apply {
+                for (item in rawTexts) {
+                    if (item != null) add(item.toString())
+                }
+            }
+        }
+        val eventDesc = event.contentDescription?.toString()
+        var matched = ShortFormBlocker.matchesProtectedEventText(
+            packageName = targetPackage,
+            eventTexts = eventTexts,
+            eventContentDescription = eventDesc,
+            ownAppLabel = ownLabel,
+            ownPackageName = packageName,
+            blockSpecialAccessSections = blockSpecialAccess
+        )
+
+        if (!matched) {
+            // Rate-limit ONLY the expensive rootInActiveWindow BFS IPC scan on noisy
+            // TYPE_WINDOW_CONTENT_CHANGED bursts; state changes, clicks, and focus stay 0 ms.
+            val isContentChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            val shouldScanRoot = if (isContentChange) {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val prevScan = lastSettingsRootScanMs.get()
+                (prevScan == 0L || nowElapsed - prevScan >= SETTINGS_ROOT_SCAN_INTERVAL_MS) &&
+                    lastSettingsRootScanMs.compareAndSet(prevScan, nowElapsed)
+            } else {
+                true
+            }
+            if (shouldScanRoot) {
+                val root = runCatching { rootInActiveWindow }.getOrNull()
+                if (root != null) {
+                    try {
+                        val rootPkg = root.packageName?.toString()
+                        if (ShortFormBlocker.isProtectedSettingsPackage(rootPkg)) {
+                            val snapshots = ShortFormBlocker.collectSnapshots(root, includeSelectionState = false)
+                            matched = ShortFormBlocker.isOwnAppSettingsScreen(
+                                packageName = rootPkg,
+                                snapshots = snapshots,
+                                ownAppLabel = ownLabel,
+                                ownPackageName = packageName,
+                                blockSpecialAccessSections = blockSpecialAccess
+                            )
+                        }
+                    } catch (_: Exception) {
+                        // Best effort window inspection
+                    } finally {
+                        nodeFinder.safeRecycle(root)
+                    }
+                }
+            }
         }
 
+        if (!matched) return
+
+        // Kick out synchronously with ZERO cooldown so rapid re-entry can never bypass protection.
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        performGlobalAction(GLOBAL_ACTION_HOME)
+
+        // Gate ONLY the password overlay prompt by STRICT_MODE_PROMPT_COOLDOWN_MS to prevent flicker.
         val nowElapsed = SystemClock.elapsedRealtime()
         val prevPrompt = lastStrictModePromptMs.get()
-        if (prevPrompt != 0L && nowElapsed - prevPrompt < STRICT_MODE_PROMPT_COOLDOWN_MS) {
-            return
-        }
-        if (!lastStrictModePromptMs.compareAndSet(prevPrompt, nowElapsed)) {
-            return
-        }
-
-        // Kick out of Settings immediately so Android 12-17 HIDE_NON_SYSTEM_OVERLAY_WINDOWS
-        // cannot hide the PIN prompt over App Info / Accessibility, then show PIN overlay over Home.
-        mainHandler.post {
-            performGlobalAction(GLOBAL_ACTION_HOME)
-            Log.d(TAG, "strictMode detected -> GLOBAL_ACTION_HOME + showPinLockOverlay")
+        if ((prevPrompt == 0L || nowElapsed - prevPrompt >= STRICT_MODE_PROMPT_COOLDOWN_MS) &&
+            lastStrictModePromptMs.compareAndSet(prevPrompt, nowElapsed)
+        ) {
+            Log.d(
+                TAG,
+                "strictMode fast-path (pkg=$targetPackage, specialAccess=$blockSpecialAccess) -> sync BACK + HOME + showPinLockOverlay"
+            )
             mainHandler.postDelayed({
                 blockOverlayManager.showPinLockOverlay(
                     themeMode = settings.themeMode,
@@ -1003,6 +1075,66 @@ class YouTubeAccessibilityService : AccessibilityService() {
                     }
                 )
             }, 150L)
+        }
+    }
+
+    private fun handleSettingsStrictMode(targetPackage: String, snapshots: List<NodeSnapshot>) {
+        val settings = currentSettings
+        val nowMs = System.currentTimeMillis()
+        if (!ShortFormBlocker.shouldEnforceStrictMode(settings, nowMs, strictModeUnlockedUntilMs)) {
+            return
+        }
+        val blockSpecialAccess = ShortFormBlocker.shouldBlockSpecialAccessSections(
+            settings = settings,
+            nowMs = nowMs,
+            bypassUntilMs = strictModeUnlockedUntilMs
+        )
+        val ownLabel = cachedOwnAppLabel
+        if (!ShortFormBlocker.isOwnAppSettingsScreen(
+                packageName = targetPackage,
+                snapshots = snapshots,
+                ownAppLabel = ownLabel,
+                ownPackageName = packageName,
+                blockSpecialAccessSections = blockSpecialAccess
+            )
+        ) {
+            return
+        }
+
+        // Kick out immediately with ZERO cooldown; gate only the overlay prompt to avoid flicker.
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val prevPrompt = lastStrictModePromptMs.get()
+        val shouldShowOverlay = (prevPrompt == 0L || nowElapsed - prevPrompt >= STRICT_MODE_PROMPT_COOLDOWN_MS) &&
+            lastStrictModePromptMs.compareAndSet(prevPrompt, nowElapsed)
+
+        // Kick out of Settings/PermissionController/PackageInstaller immediately via BACK then HOME
+        // so Android 12-17 HIDE_NON_SYSTEM_OVERLAY_WINDOWS cannot hide the password prompt over
+        // App Info / Accessibility, then show password overlay over Home.
+        mainHandler.post {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            if (shouldShowOverlay) {
+                Log.d(
+                    TAG,
+                    "strictMode detected (pkg=$targetPackage, specialAccess=$blockSpecialAccess) -> BACK + HOME + showPinLockOverlay"
+                )
+                mainHandler.postDelayed({
+                    blockOverlayManager.showPinLockOverlay(
+                        themeMode = settings.themeMode,
+                        languageTag = settings.languageTag,
+                        onVerifyPin = { pin ->
+                            runBlocking(Dispatchers.IO) { preferences.verifyPin(pin) }
+                        },
+                        onUnlocked = {
+                            strictModeUnlockedUntilMs = System.currentTimeMillis() + STRICT_MODE_UNLOCK_WINDOW_MS
+                            Log.d(TAG, "strictMode unlocked for 2 minutes")
+                        },
+                        onCancel = {
+                            Log.d(TAG, "strictMode cancelled")
+                        }
+                    )
+                }, 150L)
+            }
         }
     }
 
@@ -1655,7 +1787,8 @@ class YouTubeAccessibilityService : AccessibilityService() {
         private const val BLOCK_COOLDOWN_MS = 400L
         private const val SHORT_FORM_BLOCK_COOLDOWN_MS = 450L
         private const val TIKTOK_DM_SESSION_WINDOW_MS = 10L * 60L * 1000L
-        private const val STRICT_MODE_PROMPT_COOLDOWN_MS = 1_000L
+        private const val STRICT_MODE_PROMPT_COOLDOWN_MS = 800L
+        private const val SETTINGS_ROOT_SCAN_INTERVAL_MS = 120L
         private const val STRICT_MODE_UNLOCK_WINDOW_MS = 2L * 60L * 1000L
         private const val BACK_ACTION_COOLDOWN_MS = 2_500L
         private const val STATS_COOLDOWN_MS = 3_500L

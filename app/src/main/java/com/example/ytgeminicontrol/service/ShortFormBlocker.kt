@@ -30,15 +30,22 @@ object ShortFormBlocker {
     const val OWN_PACKAGE = "com.example.ytgeminicontrol"
     const val DEFAULT_OWN_APP_LABEL = "FocusTube"
 
+    val PROTECTED_SETTINGS_PACKAGES: Set<String> = setOf(
+        SETTINGS_PACKAGE,
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+        "com.google.android.packageinstaller",
+        "com.android.packageinstaller"
+    )
+
     val TIKTOK_PACKAGES: Set<String> = setOf(
         "com.zhiliaoapp.musically",
         "com.ss.android.ugc.trill"
     )
 
-    val MONITORED_PACKAGES: Set<String> = TIKTOK_PACKAGES + setOf(
+    val MONITORED_PACKAGES: Set<String> = TIKTOK_PACKAGES + PROTECTED_SETTINGS_PACKAGES + setOf(
         YOUTUBE_PACKAGE,
-        INSTAGRAM_PACKAGE,
-        SETTINGS_PACKAGE
+        INSTAGRAM_PACKAGE
     )
 
     private val INSTAGRAM_REELS_VIEW_ID_MARKERS: List<String> = listOf(
@@ -63,17 +70,28 @@ object ShortFormBlocker {
         "inbox_refreshable"
     )
 
-    private val SETTINGS_APP_INFO_MARKERS: List<String> = listOf(
-        "installedappdetail",
-        "app info",
-        "про додаток",
-        "о приложении"
-    )
-
-    private val SETTINGS_ACCESSIBILITY_MARKERS: List<String> = listOf(
+    private val SPECIAL_ACCESS_SECTION_MARKERS: List<String> = listOf(
         "accessibility",
         "спеціальні можливості",
-        "специальные возможности"
+        "специальные возможности",
+        "notification access",
+        "доступ до сповіщень",
+        "доступ к уведомлениям",
+        "display over other apps",
+        "поверх інших додатків",
+        "поверх других приложений",
+        "see all apps",
+        "app management",
+        "all apps",
+        "special app access",
+        "переглянути всі додатки",
+        "усі додатки",
+        "керування додатками",
+        "спеціальний доступ",
+        "показать все приложения",
+        "все приложения",
+        "управление приложениями",
+        "специальный доступ"
     )
 
     private val TIKTOK_FEED_MARKERS: List<String> = listOf(
@@ -318,6 +336,9 @@ object ShortFormBlocker {
         return clicked
     }
 
+    fun isProtectedSettingsPackage(packageName: String?): Boolean =
+        packageName != null && packageName in PROTECTED_SETTINGS_PACKAGES
+
     fun isTikTokPackage(packageName: String?): Boolean =
         packageName != null && packageName in TIKTOK_PACKAGES
 
@@ -357,68 +378,118 @@ object ShortFormBlocker {
     }
 
     /**
-     * Detects whether the user is viewing this app's App Info or Accessibility Settings screen.
+     * Fast check against an [android.view.accessibility.AccessibilityEvent]'s text and
+     * contentDescription for the 0 ms synchronous Settings/PermissionController/PackageInstaller
+     * fast-path.
+     */
+    fun matchesProtectedEventText(
+        packageName: String?,
+        eventTexts: List<String>,
+        eventContentDescription: String?,
+        ownAppLabel: String = DEFAULT_OWN_APP_LABEL,
+        ownPackageName: String = OWN_PACKAGE,
+        blockSpecialAccessSections: Boolean = false
+    ): Boolean {
+        if (!isProtectedSettingsPackage(packageName)) return false
+
+        fun matchesCandidate(candidate: String): Boolean {
+            if (candidate.isBlank()) return false
+            val mentionsOwnApp =
+                (ownAppLabel.isNotBlank() && candidate.contains(ownAppLabel, ignoreCase = true)) ||
+                    (ownPackageName.isNotBlank() && candidate.contains(ownPackageName, ignoreCase = true))
+            if (mentionsOwnApp) return true
+
+            if (blockSpecialAccessSections && packageName == SETTINGS_PACKAGE) {
+                return SPECIAL_ACCESS_SECTION_MARKERS.any { marker ->
+                    candidate.contains(marker, ignoreCase = true)
+                }
+            }
+            return false
+        }
+
+        if (!eventContentDescription.isNullOrBlank() && matchesCandidate(eventContentDescription)) {
+            return true
+        }
+        for (text in eventTexts) {
+            if (matchesCandidate(text)) return true
+        }
+        return false
+    }
+
+    /**
+     * Option 1 (always active when password is enabled): detects ANY screen in
+     * [PROTECTED_SETTINGS_PACKAGES] (Settings, PermissionController, PackageInstaller) that
+     * mentions this app by label or package name.
+     *
+     * Option 2 (when [blockSpecialAccessSections] is true, i.e. password enabled AND limit locked):
+     * also blocks entering Special Access sections in `com.android.settings` (Accessibility,
+     * Notification access, Display over other apps) even before FocusTube is tapped.
      */
     fun isOwnAppSettingsScreen(
         packageName: String?,
         snapshots: List<NodeSnapshot>,
         ownAppLabel: String = DEFAULT_OWN_APP_LABEL,
-        ownPackageName: String = OWN_PACKAGE
+        ownPackageName: String = OWN_PACKAGE,
+        blockSpecialAccessSections: Boolean = false
     ): Boolean {
-        if (packageName != SETTINGS_PACKAGE || snapshots.isEmpty()) return false
-
-        var mentionsOwnApp = false
-        var isProtectedPage = false
+        if (!isProtectedSettingsPackage(packageName) || snapshots.isEmpty()) return false
 
         for (node in snapshots) {
             val id = node.viewId
             val text = node.text
             val desc = node.contentDescription
 
-            if (!mentionsOwnApp) {
-                if ((ownAppLabel.isNotBlank() && (
-                        text.contains(ownAppLabel, ignoreCase = true) ||
-                            desc.contains(ownAppLabel, ignoreCase = true)
-                        )
-                    ) ||
-                    (ownPackageName.isNotBlank() && (
-                        text.contains(ownPackageName, ignoreCase = true) ||
-                            desc.contains(ownPackageName, ignoreCase = true)
-                        )
+            val mentionsOwnApp =
+                (ownAppLabel.isNotBlank() && (
+                    text.contains(ownAppLabel, ignoreCase = true) ||
+                        desc.contains(ownAppLabel, ignoreCase = true)
                     )
-                ) {
-                    mentionsOwnApp = true
-                }
-            }
+                ) || (ownPackageName.isNotBlank() && (
+                    text.contains(ownPackageName, ignoreCase = true) ||
+                        desc.contains(ownPackageName, ignoreCase = true)
+                    )
+                )
 
-            if (!isProtectedPage) {
-                isProtectedPage = SETTINGS_APP_INFO_MARKERS.any { marker ->
-                    id.contains(marker, ignoreCase = true) ||
-                        text.contains(marker, ignoreCase = true) ||
-                        desc.contains(marker, ignoreCase = true)
-                } || SETTINGS_ACCESSIBILITY_MARKERS.any { marker ->
-                    id.contains(marker, ignoreCase = true) ||
-                        text.contains(marker, ignoreCase = true) ||
-                        desc.contains(marker, ignoreCase = true)
-                }
-            }
-
-            if (mentionsOwnApp && isProtectedPage) {
+            if (mentionsOwnApp) {
                 return true
+            }
+
+            if (blockSpecialAccessSections && packageName == SETTINGS_PACKAGE) {
+                val isSpecialAccessSection = SPECIAL_ACCESS_SECTION_MARKERS.any { marker ->
+                    id.contains(marker, ignoreCase = true) ||
+                        text.contains(marker, ignoreCase = true) ||
+                        desc.contains(marker, ignoreCase = true)
+                }
+                if (isSpecialAccessSection) {
+                    return true
+                }
             }
         }
         return false
     }
 
+    /**
+     * Option 1: active whenever password protection is enabled and the temporary unlock window
+     * has expired (independent of whether a limit lock is active).
+     */
     fun shouldEnforceStrictMode(
         settings: AppSettings,
         nowMs: Long,
         bypassUntilMs: Long
-    ): Boolean {
-        if (!settings.isPinEnabled) return false
-        if (nowMs < bypassUntilMs) return false
-        return settings.isLimitLocked(nowMs) || settings.isShortFormLimitLocked(nowMs)
-    }
+    ): Boolean = settings.isPinEnabled && nowMs >= bypassUntilMs
+
+    /**
+     * Option 2: active when password protection is enabled, temporary unlock has expired,
+     * AND a limit lock (main or short-form) is currently active.
+     */
+    fun shouldBlockSpecialAccessSections(
+        settings: AppSettings,
+        nowMs: Long,
+        bypassUntilMs: Long
+    ): Boolean =
+        settings.isPinEnabled &&
+            nowMs >= bypassUntilMs &&
+            (settings.isLimitLocked(nowMs) || settings.isShortFormLimitLocked(nowMs))
 
     /**
      * Safely collects a bounded BFS snapshot of visible accessibility nodes.

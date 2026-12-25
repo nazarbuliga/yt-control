@@ -352,12 +352,13 @@ class MainViewModel @Inject constructor(
     }
 
     fun savePin(pin: String) {
-        if (pin.length != 4 || !pin.all { it.isDigit() }) {
+        val normalized = pin.trim()
+        if (normalized.length < MIN_PASSWORD_LENGTH) {
             viewModelScope.launch { _events.emit(UiMessage(R.string.msg_pin_invalid)) }
             return
         }
         viewModelScope.launch {
-            preferences.setPin(pin)
+            preferences.setPin(normalized)
             _events.emit(UiMessage(R.string.msg_pin_enabled))
         }
     }
@@ -415,5 +416,9 @@ class MainViewModel @Inject constructor(
             appDao.clearWatchLog()
             _events.emit(UiMessage(R.string.msg_history_cleared))
         }
+    }
+
+    companion object {
+        const val MIN_PASSWORD_LENGTH = 8
     }
 }

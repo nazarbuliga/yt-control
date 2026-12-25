@@ -158,15 +158,71 @@ class ShortFormBlockerTest {
     }
 
     @Test
-    fun `ignores other apps settings screens and non-settings packages`() {
+    fun `detects own app across permissioncontroller and packageinstaller packages`() {
+        val protectedPackages = listOf(
+            ShortFormBlocker.SETTINGS_PACKAGE,
+            "com.google.android.permissioncontroller",
+            "com.android.permissioncontroller",
+            "com.google.android.packageinstaller",
+            "com.android.packageinstaller"
+        )
+        val byLabel = listOf(
+            NodeSnapshot(text = "Uninstall app?", contentDescription = "", viewId = "", className = "TextView", depth = 1),
+            NodeSnapshot(text = "FocusTube", contentDescription = "", viewId = "", className = "TextView", depth = 2)
+        )
+        val byPackage = listOf(
+            NodeSnapshot(text = "Permissions", contentDescription = "", viewId = "", className = "TextView", depth = 1),
+            NodeSnapshot(text = "com.example.ytgeminicontrol", contentDescription = "", viewId = "", className = "TextView", depth = 2)
+        )
+
+        for (pkg in protectedPackages) {
+            assertTrue("Expected $pkg to be monitored", ShortFormBlocker.isMonitoredPackage(pkg))
+            assertTrue("Expected $pkg to be protected", ShortFormBlocker.isProtectedSettingsPackage(pkg))
+            assertTrue(
+                "Expected $pkg mentioning FocusTube to be blocked",
+                ShortFormBlocker.isOwnAppSettingsScreen(packageName = pkg, snapshots = byLabel)
+            )
+            assertTrue(
+                "Expected $pkg mentioning package name to be blocked",
+                ShortFormBlocker.isOwnAppSettingsScreen(packageName = pkg, snapshots = byPackage)
+            )
+        }
+    }
+
+    @Test
+    fun `ignores normal settings and other apps permission screens`() {
         val otherAppInfo = listOf(
             NodeSnapshot(text = "App info", contentDescription = "", viewId = "", className = "TextView", depth = 1),
             NodeSnapshot(text = "Calculator", contentDescription = "", viewId = "", className = "TextView", depth = 2)
+        )
+        val regularSettings = listOf(
+            NodeSnapshot(text = "Wi-Fi", contentDescription = "", viewId = "", className = "TextView", depth = 1),
+            NodeSnapshot(text = "Bluetooth", contentDescription = "", viewId = "", className = "TextView", depth = 2),
+            NodeSnapshot(text = "Display", contentDescription = "", viewId = "", className = "TextView", depth = 3),
+            NodeSnapshot(text = "Sound & vibration", contentDescription = "", viewId = "", className = "TextView", depth = 4),
+            NodeSnapshot(text = "Battery usage", contentDescription = "", viewId = "", className = "TextView", depth = 5)
+        )
+        val otherAppPermission = listOf(
+            NodeSnapshot(text = "Allow Telegram to send notifications?", contentDescription = "", viewId = "", className = "TextView", depth = 1)
         )
         assertFalse(
             ShortFormBlocker.isOwnAppSettingsScreen(
                 packageName = ShortFormBlocker.SETTINGS_PACKAGE,
                 snapshots = otherAppInfo
+            )
+        )
+        assertFalse(
+            ShortFormBlocker.isOwnAppSettingsScreen(
+                packageName = ShortFormBlocker.SETTINGS_PACKAGE,
+                snapshots = regularSettings,
+                blockSpecialAccessSections = true
+            )
+        )
+        assertFalse(
+            ShortFormBlocker.isOwnAppSettingsScreen(
+                packageName = "com.google.android.permissioncontroller",
+                snapshots = otherAppPermission,
+                blockSpecialAccessSections = true
             )
         )
 
@@ -177,13 +233,135 @@ class ShortFormBlockerTest {
         assertFalse(
             ShortFormBlocker.isOwnAppSettingsScreen(
                 packageName = "com.android.launcher",
-                snapshots = ownOutsideSettings
+                snapshots = ownOutsideSettings,
+                blockSpecialAccessSections = true
             )
         )
     }
 
     @Test
-    fun `shouldEnforceStrictMode requires pin, active lock, and expired bypass window`() {
+    fun `matchesProtectedEventText detects own app and Option 2 sections synchronously`() {
+        assertTrue(
+            ShortFormBlocker.matchesProtectedEventText(
+                packageName = ShortFormBlocker.SETTINGS_PACKAGE,
+                eventTexts = listOf("FocusTube"),
+                eventContentDescription = null
+            )
+        )
+        assertTrue(
+            ShortFormBlocker.matchesProtectedEventText(
+                packageName = "com.google.android.packageinstaller",
+                eventTexts = emptyList(),
+                eventContentDescription = "Uninstall com.example.ytgeminicontrol"
+            )
+        )
+        assertFalse(
+            ShortFormBlocker.matchesProtectedEventText(
+                packageName = ShortFormBlocker.SETTINGS_PACKAGE,
+                eventTexts = listOf("See all apps"),
+                eventContentDescription = null,
+                blockSpecialAccessSections = false
+            )
+        )
+        assertTrue(
+            ShortFormBlocker.matchesProtectedEventText(
+                packageName = ShortFormBlocker.SETTINGS_PACKAGE,
+                eventTexts = listOf("See all apps"),
+                eventContentDescription = null,
+                blockSpecialAccessSections = true
+            )
+        )
+        assertFalse(
+            ShortFormBlocker.matchesProtectedEventText(
+                packageName = ShortFormBlocker.SETTINGS_PACKAGE,
+                eventTexts = listOf("Wi-Fi", "Bluetooth", "Display", "Sound"),
+                eventContentDescription = "Telegram settings",
+                blockSpecialAccessSections = true
+            )
+        )
+        assertFalse(
+            ShortFormBlocker.matchesProtectedEventText(
+                packageName = ShortFormBlocker.YOUTUBE_PACKAGE,
+                eventTexts = listOf("FocusTube"),
+                eventContentDescription = null,
+                blockSpecialAccessSections = true
+            )
+        )
+    }
+
+    @Test
+    fun `blocks special access and app management sections only in Option 2 mode`() {
+        val specialAccessScreens = listOf(
+            "Accessibility",
+            "Спеціальні можливості",
+            "Специальные возможности",
+            "Notification access",
+            "Доступ до сповіщень",
+            "Доступ к уведомлениям",
+            "Display over other apps",
+            "Поверх інших додатків",
+            "Поверх других приложений",
+            "See all apps",
+            "App management",
+            "All apps",
+            "Special app access",
+            "Переглянути всі додатки",
+            "Усі додатки",
+            "Керування додатками",
+            "Спеціальний доступ",
+            "Показать все приложения",
+            "Все приложения",
+            "Управление приложениями",
+            "Специальный доступ"
+        )
+        for (title in specialAccessScreens) {
+            val snapshots = listOf(
+                NodeSnapshot(text = title, contentDescription = "", viewId = "", className = "TextView", depth = 1)
+            )
+            assertFalse(
+                "Expected '$title' allowed in Option 1 when FocusTube is not shown",
+                ShortFormBlocker.isOwnAppSettingsScreen(
+                    packageName = ShortFormBlocker.SETTINGS_PACKAGE,
+                    snapshots = snapshots,
+                    blockSpecialAccessSections = false
+                )
+            )
+            assertTrue(
+                "Expected '$title' blocked in Option 2 mode",
+                ShortFormBlocker.isOwnAppSettingsScreen(
+                    packageName = ShortFormBlocker.SETTINGS_PACKAGE,
+                    snapshots = snapshots,
+                    blockSpecialAccessSections = true
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `shouldEnforceStrictMode is active whenever password is enabled and not bypassed`() {
+        val now = 10_000L
+        val lockedMain = AppSettings(
+            isPinEnabled = true,
+            limitLockedUntilMs = now + 60_000L
+        )
+        val noPin = AppSettings(
+            isPinEnabled = false,
+            limitLockedUntilMs = now + 60_000L
+        )
+        val pinWithoutLock = AppSettings(
+            isPinEnabled = true,
+            limitLockedUntilMs = now - 1L,
+            shortFormLimitLockedUntilMs = now - 1L
+        )
+
+        assertTrue(ShortFormBlocker.shouldEnforceStrictMode(lockedMain, nowMs = now, bypassUntilMs = 0L))
+        assertTrue(ShortFormBlocker.shouldEnforceStrictMode(pinWithoutLock, nowMs = now, bypassUntilMs = 0L))
+        assertFalse(ShortFormBlocker.shouldEnforceStrictMode(pinWithoutLock, nowMs = now, bypassUntilMs = now + 120_000L))
+        assertFalse(ShortFormBlocker.shouldEnforceStrictMode(noPin, nowMs = now, bypassUntilMs = 0L))
+    }
+
+    @Test
+    fun `shouldBlockSpecialAccessSections requires password, active limit lock, and expired bypass`() {
         val now = 10_000L
         val lockedMain = AppSettings(
             isPinEnabled = true,
@@ -203,11 +381,11 @@ class ShortFormBlockerTest {
             shortFormLimitLockedUntilMs = now - 1L
         )
 
-        assertTrue(ShortFormBlocker.shouldEnforceStrictMode(lockedMain, nowMs = now, bypassUntilMs = 0L))
-        assertTrue(ShortFormBlocker.shouldEnforceStrictMode(lockedShortForm, nowMs = now, bypassUntilMs = 0L))
-        assertFalse(ShortFormBlocker.shouldEnforceStrictMode(lockedMain, nowMs = now, bypassUntilMs = now + 120_000L))
-        assertFalse(ShortFormBlocker.shouldEnforceStrictMode(noPin, nowMs = now, bypassUntilMs = 0L))
-        assertFalse(ShortFormBlocker.shouldEnforceStrictMode(unlocked, nowMs = now, bypassUntilMs = 0L))
+        assertTrue(ShortFormBlocker.shouldBlockSpecialAccessSections(lockedMain, nowMs = now, bypassUntilMs = 0L))
+        assertTrue(ShortFormBlocker.shouldBlockSpecialAccessSections(lockedShortForm, nowMs = now, bypassUntilMs = 0L))
+        assertFalse(ShortFormBlocker.shouldBlockSpecialAccessSections(lockedMain, nowMs = now, bypassUntilMs = now + 120_000L))
+        assertFalse(ShortFormBlocker.shouldBlockSpecialAccessSections(noPin, nowMs = now, bypassUntilMs = 0L))
+        assertFalse(ShortFormBlocker.shouldBlockSpecialAccessSections(unlocked, nowMs = now, bypassUntilMs = 0L))
     }
 
     @Test

@@ -113,11 +113,11 @@
     <string name="settings_limit_desc">Освітній контент та саморозвиток доступні без обмежень.</string>
     <string name="settings_limit_locked_until">Зміна буде доступна через %1$s</string>
 
-    <!-- Settings tab: PIN -->
-    <string name="settings_pin_title">PIN-код (опційно)</string>
-    <string name="settings_pin_desc">Захищає збільшення ліміту та вимкнення обмежень від імпульсивних змін.</string>
-    <string name="settings_pin_disable">Вимкнути PIN-код</string>
-    <string name="settings_pin_placeholder">4 цифри</string>
+    <!-- Settings tab: Password -->
+    <string name="settings_pin_title">Пароль захисту (опційно)</string>
+    <string name="settings_pin_desc">Захищає збільшення лімітів, вимкнення обмежень і дозволи FocusTube (Спеціальні можливості, Доступ до сповіщень, Поверх інших додатків, Про програму та видалення). Під час активного блокування ліміту розділи спеціального доступу також вимагають пароль.</string>
+    <string name="settings_pin_disable">Вимкнути пароль</string>
+    <string name="settings_pin_placeholder">Щонайменше 8 символів</string>
 
     <!-- Settings tab: Stored data -->
     <string name="settings_data_title">Збережені дані на пристрої</string>
@@ -132,9 +132,9 @@
     <string name="dialog_clear_cache_msg">Повторно переглянуті відео доведеться класифікувати заново.</string>
     <string name="dialog_clear_log_title">Очистити історію перевірок?</string>
     <string name="dialog_clear_log_msg">Усі записи з журналу останніх перевірок будуть видалені.</string>
-    <string name="dialog_pin_title">Введіть PIN-код</string>
+    <string name="dialog_pin_title">Введіть пароль</string>
     <string name="dialog_pin_msg">Потрібне підтвердження для зміни обмежень.</string>
-    <string name="dialog_pin_error">Невірний PIN-код</string>
+    <string name="dialog_pin_error">Невірний пароль</string>
     <string name="dialog_limit_lock_title">Заблокувати ліміт на 24 години?</string>
     <string name="dialog_limit_lock_msg">Ти впевнений, що хочеш встановити ліміт на %1$s? Протягом 24 годин це налаштування не можна буде змінити.</string>
 
@@ -153,9 +153,9 @@
     <string name="msg_shorts_disabled">Блокування Shorts вимкнено</string>
     <string name="msg_local_ml_enabled">Локальний ML-фільтр увімкнено</string>
     <string name="msg_local_ml_disabled">Локальний ML-фільтр вимкнено</string>
-    <string name="msg_pin_invalid">PIN-код має містити 4 цифри</string>
-    <string name="msg_pin_enabled">PIN-захист активовано</string>
-    <string name="msg_pin_disabled">PIN-захист вимкнено</string>
+    <string name="msg_pin_invalid">Пароль має містити щонайменше 8 символів</string>
+    <string name="msg_pin_enabled">Захист паролем активовано</string>
+    <string name="msg_pin_disabled">Захист паролем вимкнено</string>
     <string name="msg_channel_added_whitelist">Канал «%1$s» додано до білого списку</string>
     <string name="msg_channel_added_blacklist">Канал «%1$s» додано до чорного списку</string>
     <string name="msg_rule_removed">Правило видалено</string>
@@ -195,13 +195,13 @@
     <string name="reminder_short_form_title">Ліміт коротких відео майже вичерпано</string>
     <string name="reminder_short_form_body">Залишилося близько %1$d хв Shorts, Reels або TikTok на сьогодні.</string>
 
-    <!-- Strict Mode PIN overlay -->
-    <string name="strict_mode_pin_title">Суворий режим активний</string>
-    <string name="strict_mode_pin_desc">Діє 24-годинне блокування. Введіть PIN-код, щоб змінити налаштування FocusTube.</string>
-    <string name="strict_mode_pin_hint">4-значний PIN</string>
+    <!-- Strict Mode password overlay -->
+    <string name="strict_mode_pin_title">Захист активний</string>
+    <string name="strict_mode_pin_desc">Введіть пароль, щоб відкрити налаштування, дозволи FocusTube або спеціальний доступ.</string>
+    <string name="strict_mode_pin_hint">Пароль</string>
     <string name="strict_mode_pin_unlock">Розблокувати</string>
     <string name="strict_mode_pin_cancel">Вийти з налаштувань</string>
-    <string name="strict_mode_pin_error">Невірний PIN-код</string>
+    <string name="strict_mode_pin_error">Невірний пароль</string>
 
     <!-- Short-form overlay -->
     <string name="overlay_short_form_exceeded_msg">Денний ліміт коротких відео (%1$d хв) вичерпано. Зробіть перерву до завтра.</string>
@@ -245,6 +245,6 @@
     <string name="settings_section_limits">Денні ліміти та ритм</string>
     <string name="settings_section_limits_summary">%1$s · Shorts %2$s</string>
     <string name="settings_section_ai">ШІ та офлайн-фільтр</string>
-    <string name="settings_section_security">Безпека та PIN-код</string>
+    <string name="settings_section_security">Безпека та пароль</string>
     <string name="settings_section_data">Дані та експорт</string>
 </resources>

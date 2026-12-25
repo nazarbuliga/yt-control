@@ -7,8 +7,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -85,6 +88,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -593,11 +597,11 @@ private fun OverviewTab(
         contentPadding = PaddingValues(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item {
+        item(key = "hero_limit", contentType = "hero_limit") {
             DailyLimitCard(stats = state.todayStats)
         }
 
-        item {
+        item(key = "service_status", contentType = "service_status") {
             ServiceStatusCard(
                 isEnabled = state.isServiceEnabled,
                 hasApiKey = state.settings.hasApiKey,
@@ -615,7 +619,7 @@ private fun OverviewTab(
             downloadState is ModelDownloadState.Downloading ||
             downloadState is ModelDownloadState.Error
         ) {
-            item {
+            item(key = "offline_boost", contentType = "offline_boost") {
                 InstantOfflineBoostCard(
                     downloadState = downloadState,
                     onDownloadClick = onDownloadLocalMl
@@ -623,14 +627,14 @@ private fun OverviewTab(
             }
         }
 
-        item {
+        item(key = "focus_dashboard", contentType = "focus_dashboard") {
             FocusDashboardCard(
                 stats = state.todayStats,
                 weeklyStats = state.weeklyStats
             )
         }
 
-        item {
+        item(key = "recent_checks_header", contentType = "section_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -984,7 +988,8 @@ private fun DailyLimitCard(stats: WatchStats) {
     } else {
         (1f - stats.progressFraction).coerceIn(0f, 1f)
     }
-    val animatedRemaining by animateFloatAsState(
+    // Keep State object instead of delegating so animation frames only invalidate draw phase.
+    val animatedRemainingState = animateFloatAsState(
         targetValue = targetRemainingFraction,
         animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
         label = "hero_remaining_ring"
@@ -1043,7 +1048,7 @@ private fun DailyLimitCard(stats: WatchStats) {
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Prominent calm circular focus timer ring
+            // Prominent calm circular focus timer ring (draw-phase only, zero per-frame allocations)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -1052,59 +1057,14 @@ private fun DailyLimitCard(stats: WatchStats) {
                         contentDescription = progressCd
                     }
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokePx = 15.dp.toPx()
-                    val haloStrokePx = 28.dp.toPx()
-                    val inset = haloStrokePx / 2f
-                    val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-                    val topLeft = Offset(inset, inset)
-
-                    // Subtle breathing ambient halo behind the ring
-                    drawArc(
-                        color = haloColor.copy(alpha = 0.45f),
-                        startAngle = 0f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = haloStrokePx, cap = StrokeCap.Round)
-                    )
-
-                    // Gentle warm sand track
-                    drawArc(
-                        color = ringTrackColor,
-                        startAngle = -90f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                    )
-
-                    // Remaining time arc
-                    if (animatedRemaining > 0.005f) {
-                        drawArc(
-                            color = ringColor,
-                            startAngle = -90f,
-                            sweepAngle = animatedRemaining * 360f,
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = arcSize,
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                        )
-                    } else if (isExceeded || isStrictZero) {
-                        // Calm full subtle ring indicator when limit is reached / paused
-                        drawArc(
-                            color = ringColor.copy(alpha = 0.28f),
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = arcSize,
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                        )
-                    }
-                }
+                HeroTimerRing(
+                    remainingFractionProvider = { animatedRemainingState.value },
+                    ringColor = ringColor,
+                    ringTrackColor = ringTrackColor,
+                    haloColor = haloColor,
+                    showPausedRing = isExceeded || isStrictZero,
+                    modifier = Modifier.fillMaxSize()
+                )
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1191,6 +1151,74 @@ private fun DailyLimitCard(stats: WatchStats) {
 private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
+private fun HeroTimerRing(
+    remainingFractionProvider: () -> Float,
+    ringColor: Color,
+    ringTrackColor: Color,
+    haloColor: Color,
+    showPausedRing: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.drawWithCache {
+            val strokePx = 15.dp.toPx()
+            val haloStrokePx = 28.dp.toPx()
+            val inset = haloStrokePx / 2f
+            val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+            val topLeft = Offset(inset, inset)
+            val ringStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+            val haloStroke = Stroke(width = haloStrokePx, cap = StrokeCap.Round)
+            val haloTint = haloColor.copy(alpha = 0.45f)
+            val pausedRingTint = ringColor.copy(alpha = 0.28f)
+
+            onDrawBehind {
+                drawArc(
+                    color = haloTint,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = haloStroke
+                )
+                drawArc(
+                    color = ringTrackColor,
+                    startAngle = -90f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = ringStroke
+                )
+
+                val remaining = remainingFractionProvider()
+                if (remaining > 0.005f) {
+                    drawArc(
+                        color = ringColor,
+                        startAngle = -90f,
+                        sweepAngle = remaining * 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = ringStroke
+                    )
+                } else if (showPausedRing) {
+                    drawArc(
+                        color = pausedRingTint,
+                        startAngle = -90f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = ringStroke
+                    )
+                }
+            }
+        }
+    )
+}
+
+@Composable
 private fun FocusDashboardCard(
     stats: WatchStats,
     weeklyStats: List<DailyWatchStatsEntity>
@@ -1259,7 +1287,11 @@ private fun FocusDashboardCard(
             )
         }
 
-        AnimatedVisibility(visible = expanded) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(180)) + expandVertically(tween(220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(140)) + shrinkVertically(tween(180, easing = FastOutSlowInEasing))
+        ) {
             Column(modifier = Modifier.padding(top = 12.dp)) {
                 HorizontalDivider(color = MinimalPalette.Border)
                 Spacer(modifier = Modifier.height(12.dp))
@@ -1620,7 +1652,7 @@ private fun RulesTab(
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
+        item(key = "shorts_toggle", contentType = "shorts_toggle") {
             MinimalCard {
                 Row(
                     modifier = Modifier
@@ -2491,19 +2523,19 @@ private fun SettingsTab(
                     ) {
                         OutlinedTextField(
                             value = pinInput,
-                            onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pinInput = it },
+                            onValueChange = { pinInput = it },
                             placeholder = { Text(stringResource(R.string.settings_pin_placeholder)) },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.NumberPassword,
+                                keyboardType = KeyboardType.Password,
                                 imeAction = ImeAction.Done
                             ),
                             keyboardActions = KeyboardActions(
                                 onDone = {
                                     focusManager.clearFocus()
-                                    if (pinInput.length == 4) {
-                                        onSavePin(pinInput)
+                                    if (pinInput.trim().length >= 8) {
+                                        onSavePin(pinInput.trim())
                                         pinInput = ""
                                     }
                                 }
@@ -2515,10 +2547,10 @@ private fun SettingsTab(
                         Button(
                             onClick = {
                                 focusManager.clearFocus()
-                                onSavePin(pinInput)
+                                onSavePin(pinInput.trim())
                                 pinInput = ""
                             },
-                            enabled = pinInput.length == 4,
+                            enabled = pinInput.trim().length >= 8,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MinimalPalette.AccentDark,
@@ -2704,7 +2736,11 @@ private fun ExpandableSettingsSection(
                 modifier = Modifier.size(20.dp)
             )
         }
-        AnimatedVisibility(visible = expanded) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(180)) + expandVertically(tween(220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(140)) + shrinkVertically(tween(180, easing = FastOutSlowInEasing))
+        ) {
             Column(modifier = Modifier.padding(top = 14.dp)) {
                 HorizontalDivider(color = MinimalPalette.Border)
                 Spacer(modifier = Modifier.height(14.dp))
@@ -3097,17 +3133,17 @@ private fun PinVerificationDialog(
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedTextField(
                     value = pin,
-                    onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin = it },
+                    onValueChange = { pin = it },
                     placeholder = { Text(stringResource(R.string.settings_pin_placeholder)) },
                     singleLine = true,
                     isError = errorMessage != null,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.NumberPassword,
+                        keyboardType = KeyboardType.Password,
                         imeAction = ImeAction.Done
                     ),
                     keyboardActions = KeyboardActions(
-                        onDone = { if (pin.length == 4) onConfirm(pin) }
+                        onDone = { if (pin.isNotBlank()) onConfirm(pin) }
                     ),
                     shape = RoundedCornerShape(12.dp),
                     colors = minimalTextFieldColors(),
@@ -3126,7 +3162,7 @@ private fun PinVerificationDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(pin) },
-                enabled = pin.length == 4,
+                enabled = pin.isNotBlank(),
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MinimalPalette.AccentDark,
