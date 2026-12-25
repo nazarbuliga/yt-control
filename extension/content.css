@@ -1,0 +1,221 @@
+/* FocusTube In-Page Overlay & Shorts Hiding Styles
+ * Matches Warm Sand & Sage (Light) and Evening Calm (Dark).
+ * Zero jarring red alarms — calm, supportive pause screens.
+ */
+
+/* --- Hide YouTube Shorts shelves & navigation when active --- */
+html.ft-hide-shorts ytd-rich-shelf-renderer[is-shorts],
+html.ft-hide-shorts ytd-reel-shelf-renderer,
+html.ft-hide-shorts ytd-shorts-shelf-renderer,
+html.ft-hide-shorts grid-shelf-view-model:has(a[href^="/shorts/"]),
+html.ft-hide-shorts ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts]),
+html.ft-hide-shorts ytd-rich-section-renderer:has(ytd-reel-shelf-renderer),
+html.ft-hide-shorts ytd-guide-entry-renderer:has(a[title="Shorts"]),
+html.ft-hide-shorts ytd-guide-entry-renderer a[title="Shorts"],
+html.ft-hide-shorts ytd-mini-guide-entry-renderer[aria-label="Shorts"],
+html.ft-hide-shorts ytd-mini-guide-entry-renderer:has(a[title="Shorts"]),
+html.ft-hide-shorts yt-chip-cloud-chip-renderer:has(yt-formatted-string[title="Shorts"]),
+html.ft-hide-shorts tp-yt-paper-tab[aria-label="Shorts"],
+html.ft-hide-shorts yt-tab-shape[tab-title="Shorts"] {
+  display: none !important;
+}
+
+/* --- Calm Pause Overlay --- */
+.ft-overlay {
+  --ft-bg: rgba(247, 243, 238, 0.92);
+  --ft-card: #FFFDFB;
+  --ft-muted-surface: #EFE9E0;
+  --ft-border: #E5DDD2;
+  --ft-text: #2A2622;
+  --ft-text-muted: #625A51;
+  --ft-accent: #B5582C;
+  --ft-accent-soft: #F3E2D8;
+  --ft-sage: #3F7356;
+  --ft-sage-bg: #E6F0EA;
+  --ft-sage-text: #2C5E44;
+  --ft-btn-primary-text: #FFFDFB;
+  --ft-shadow: 0 24px 64px rgba(42, 38, 34, 0.16);
+
+  position: fixed;
+  inset: 0;
+  z-index: 2147483640;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--ft-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, "Helvetica Neue", sans-serif;
+  color: var(--ft-text);
+  animation: ftOverlayIn 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ft-overlay[data-ft-theme="dark"] {
+  --ft-bg: rgba(21, 19, 17, 0.92);
+  --ft-card: #1E1B18;
+  --ft-muted-surface: #2A2622;
+  --ft-border: #342F2A;
+  --ft-text: #F4EFE9;
+  --ft-text-muted: #BDB4A8;
+  --ft-accent: #E08B5E;
+  --ft-accent-soft: #35261E;
+  --ft-sage: #6BB88D;
+  --ft-sage-bg: #1B2C23;
+  --ft-sage-text: #7FC99E;
+  --ft-btn-primary-text: #151311;
+  --ft-shadow: 0 28px 72px rgba(0, 0, 0, 0.55);
+}
+
+@media (prefers-color-scheme: dark) {
+  .ft-overlay[data-ft-theme="system"] {
+    --ft-bg: rgba(21, 19, 17, 0.92);
+    --ft-card: #1E1B18;
+    --ft-muted-surface: #2A2622;
+    --ft-border: #342F2A;
+    --ft-text: #F4EFE9;
+    --ft-text-muted: #BDB4A8;
+    --ft-accent: #E08B5E;
+    --ft-accent-soft: #35261E;
+    --ft-sage: #6BB88D;
+    --ft-sage-bg: #1B2C23;
+    --ft-sage-text: #7FC99E;
+    --ft-btn-primary-text: #151311;
+    --ft-shadow: 0 28px 72px rgba(0, 0, 0, 0.55);
+  }
+}
+
+.ft-overlay-inline {
+  position: absolute;
+  inset: 0;
+  z-index: 2147483000;
+  border-radius: 16px;
+}
+
+.ft-overlay-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--ft-card);
+  border: 1px solid var(--ft-border);
+  border-radius: 28px;
+  padding: 32px 28px 28px;
+  box-shadow: var(--ft-shadow);
+  text-align: center;
+  box-sizing: border-box;
+  animation: ftCardIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ft-overlay-icon {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 18px;
+  border-radius: 18px;
+  background: var(--ft-accent-soft);
+  color: var(--ft-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+}
+
+.ft-overlay-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--ft-accent-soft);
+  color: var(--ft-accent);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  margin-bottom: 12px;
+}
+
+.ft-overlay-title {
+  margin: 0 0 10px;
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--ft-text);
+}
+
+.ft-overlay-body {
+  margin: 0 0 18px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ft-text-muted);
+}
+
+.ft-overlay-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--ft-sage-bg);
+  color: var(--ft-sage-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 22px;
+}
+
+.ft-overlay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.ft-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  padding: 11px 20px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: transform 120ms ease, opacity 160ms ease, background 160ms ease;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ft-btn:hover {
+  opacity: 0.92;
+}
+
+.ft-btn:active {
+  transform: scale(0.98);
+}
+
+.ft-btn-primary {
+  background: var(--ft-sage);
+  color: var(--ft-btn-primary-text);
+}
+
+.ft-btn-secondary {
+  background: var(--ft-muted-surface);
+  color: var(--ft-text);
+  border-color: var(--ft-border);
+}
+
+.ft-overlay-footer {
+  margin-top: 16px;
+  font-size: 12px;
+  color: var(--ft-text-muted);
+  opacity: 0.85;
+}
+
+@keyframes ftOverlayIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ftCardIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}

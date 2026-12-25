@@ -1,0 +1,54 @@
+name: Extension CI
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'extension/**'
+      - '.github/workflows/extension-ci.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'extension/**'
+      - '.github/workflows/extension-ci.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-and-package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Validate manifest.json
+        run: node -e "JSON.parse(require('fs').readFileSync('extension/manifest.json', 'utf8')); console.log('manifest.json OK')"
+
+      - name: Check JS syntax
+        run: |
+          for f in extension/*.js; do
+            node --check "$f"
+            echo "OK: $f"
+          done
+
+      - name: Package extension ZIP
+        run: |
+          mkdir -p dist
+          cd extension
+          zip -r ../dist/focustube-extension.zip . -x "*.DS_Store"
+
+      - name: Upload Extension ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: focustube-extension-zip
+          path: dist/focustube-extension.zip
+          retention-days: 14

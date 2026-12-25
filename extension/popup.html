@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="uk" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FocusTube</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Header -->
+    <header class="header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" opacity="0.28" />
+            <path d="M12 3a9 9 0 0 1 8.5 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+            <path d="M10.2 9.2L15.4 12l-5.2 2.8V9.2Z" fill="currentColor" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1 data-i18n="brandName">FocusTube</h1>
+          <p id="brand-tagline" data-i18n="brandTagline">Усвідомлений перегляд</p>
+        </div>
+      </div>
+      <div id="lock-indicator" class="lock-pill hidden" title="Password lock">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="11" width="16" height="9" rx="2" />
+          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+        </svg>
+      </div>
+    </header>
+
+    <!-- Segmented Tabs -->
+    <nav class="tabs" role="tablist" aria-label="FocusTube sections">
+      <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="overview" data-i18n="tabOverview">Огляд</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="rules" data-i18n="tabRules">Правила</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="settings" data-i18n="tabSettings">Налаштування</button>
+    </nav>
+
+    <!-- Toast banner -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- Main Panels -->
+    <main class="panels">
+      <!-- OVERVIEW PANEL -->
+      <section id="panel-overview" class="panel active" role="tabpanel">
+        <div class="hero-card">
+          <div id="status-pill" class="status-pill status-mindful">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="status-pill-text" data-i18n="statusMindful">Усвідомлений перегляд</span>
+          </div>
+
+          <div class="ring-wrap">
+            <svg class="hero-ring" viewBox="0 0 180 180" width="168" height="168" aria-hidden="true">
+              <circle class="ring-track" cx="90" cy="90" r="74" />
+              <circle id="ring-progress" class="ring-progress" cx="90" cy="90" r="74" />
+            </svg>
+            <div class="ring-center">
+              <div id="hero-time" class="hero-time">90<span class="unit">хв</span></div>
+              <div id="hero-label" class="hero-label" data-i18n="heroRemaining">залишилось розваг</div>
+              <div id="hero-sub" class="hero-sub"></div>
+            </div>
+          </div>
+
+          <p class="hero-note" data-i18n="heroUnlimitedEdu">Навчальні відео завжди доступні</p>
+        </div>
+
+        <!-- 3 Stat Tiles -->
+        <div class="stats-grid">
+          <div class="stat-tile">
+            <span class="stat-label" data-i18n="statEntertainment">Розваги</span>
+            <strong id="stat-entertainment" class="stat-value">0 хв</strong>
+          </div>
+          <div class="stat-tile stat-tile-sage">
+            <span class="stat-label" data-i18n="statEducation">Навчання</span>
+            <strong id="stat-education" class="stat-value">0 хв</strong>
+            <span class="stat-badge" data-i18n="statEducationBadge">∞ Без ліміту</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-label" data-i18n="statBlocked">Паузи</span>
+            <strong id="stat-blocked" class="stat-value">0</strong>
+          </div>
+        </div>
+
+        <!-- Recent Checks -->
+        <div class="card">
+          <div class="card-head">
+            <h2 data-i18n="recentTitle">Останні перевірки</h2>
+            <span id="recent-count" class="count-pill">0</span>
+          </div>
+          <div id="recent-list" class="recent-list">
+            <p class="empty-text" data-i18n="recentEmpty">Ще немає перевірених відео. Відкрийте YouTube, щоб почати.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- RULES PANEL -->
+      <section id="panel-rules" class="panel" role="tabpanel">
+        <!-- Shorts toggle -->
+        <div class="card toggle-card">
+          <div class="toggle-copy">
+            <h2 data-i18n="rulesShortsTitle">Приховувати YouTube Shorts</h2>
+            <p data-i18n="rulesShortsDesc">Ховає полиці Shorts, вкладки та блокує стрічку коротких відео.</p>
+          </div>
+          <label class="switch" aria-label="Hide YouTube Shorts">
+            <input id="toggle-shorts" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <!-- Channel rule form -->
+        <div class="card">
+          <h2 data-i18n="rulesAddTitle">Правила каналів</h2>
+          <p class="card-desc" data-i18n="rulesAddDesc">Вкажіть назву або @handle каналу. Свої правила мають пріоритет над AI.</p>
+
+          <form id="rule-form" class="rule-form">
+            <input
+              id="rule-channel-input"
+              type="text"
+              class="input"
+              data-i18n-placeholder="rulesChannelPlaceholder"
+              placeholder="Назва каналу або @handle"
+              autocomplete="off"
+              maxlength="120"
+            />
+            <div class="rule-row">
+              <select id="rule-type-select" class="select" aria-label="Rule type">
+                <option value="WHITELIST" data-i18n="rulesTypeWhitelist">Завжди дозволяти (Навчання)</option>
+                <option value="BLACKLIST" data-i18n="rulesTypeBlacklist">Завжди обмежувати (Розваги)</option>
+              </select>
+              <button type="submit" class="btn btn-primary" data-i18n="rulesAddBtn">Додати</button>
+            </div>
+          </form>
+
+          <p id="rules-lock-hint" class="muted-hint hidden" data-i18n="rulesLockedHint">Щоб змінювати правила, потрібен пароль.</p>
+
+          <ul id="rules-list" class="rules-list"></ul>
+          <p id="rules-empty" class="empty-text" data-i18n="rulesEmpty">Поки що немає правил каналів.</p>
+        </div>
+      </section>
+
+      <!-- SETTINGS PANEL -->
+      <section id="panel-settings" class="panel" role="tabpanel">
+        <!-- Daily limit -->
+        <details class="card collapsible" open>
+          <summary class="collapsible-head">
+            <span data-i18n="setLimitTitle">Денний ліміт розваг</span>
+            <span id="limit-summary-pill" class="summary-pill">90 хв</span>
+          </summary>
+          <div class="collapsible-body">
+            <p class="card-desc" data-i18n="setLimitDesc">Обмеження стосується лише розваг. Навчальні відео залишаються без ліміту.</p>
+
+            <div class="preset-row" id="limit-presets">
+              <button type="button" class="chip" data-limit="0">0</button>
+              <button type="button" class="chip" data-limit="30">30</button>
+              <button type="button" class="chip" data-limit="60">60</button>
+              <button type="button" class="chip" data-limit="90">90</button>
+              <button type="button" class="chip" data-limit="120">120</button>
+            </div>
+
+            <div class="range-row">
+              <input id="limit-range" type="range" min="0" max="240" step="5" value="90" />
+              <span id="limit-value-label" class="range-value">90 хв / день</span>
+            </div>
+            <p id="limit-zero-hint" class="muted-hint hidden" data-i18n="setLimitZeroHint">0 хв — дозволені лише освітні відео та канали з білого списку.</p>
+            <div class="action-row">
+              <button type="button" id="save-limit-btn" class="btn btn-primary" data-i18n="setSaveBtn">Зберегти</button>
+            </div>
+          </div>
+        </details>
+
+        <!-- AI Provider & API Key -->
+        <details class="card collapsible">
+          <summary class="collapsible-head">
+            <span data-i18n="setAiTitle">AI класифікатор</span>
+            <span id="ai-status-dot" class="dot-indicator" aria-hidden="true"></span>
+          </summary>
+          <div class="collapsible-body">
+            <p class="card-desc" data-i18n="setAiDesc">Локально використовує ваш API-ключ для визначення навчального контенту.</p>
+
+            <label class="field">
+              <span data-i18n="setAiProviderLabel">Провайдер</span>
+              <select id="ai-provider" class="select">
+                <option value="GEMINI">Gemini</option>
+                <option value="OPENAI">OpenAI</option>
+                <option value="GROQ">Groq</option>
+                <option value="OPENROUTER">OpenRouter</option>
+                <option value="DEEPSEEK">DeepSeek</option>
+                <option value="ANTHROPIC">Claude</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span data-i18n="setApiKeyLabel">API ключ</span>
+              <input id="api-key-input" type="password" class="input" data-i18n-placeholder="setApiKeyPlaceholder" placeholder="Вставте API ключ..." autocomplete="off" />
+            </label>
+
+            <p id="ai-studio-hint" class="ai-helper-wrap">
+              <a
+                class="ai-helper-link"
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noopener"
+                data-i18n="setAiStudioLink"
+              >Отримати безкоштовний API-ключ у Google AI Studio</a>
+            </p>
+
+            <label class="field">
+              <span data-i18n="setModelLabel">Модель</span>
+              <input id="model-input" type="text" class="input" list="model-options" placeholder="gemini-3.5-flash-lite" autocomplete="off" />
+              <datalist id="model-options">
+                <option value="gemini-3.5-flash-lite"></option>
+                <option value="gpt-4.1-mini"></option>
+                <option value="llama-3.1-8b-instant"></option>
+                <option value="google/gemini-2.5-flash-lite"></option>
+                <option value="deepseek-chat"></option>
+                <option value="claude-3-5-haiku-latest"></option>
+              </datalist>
+            </label>
+
+            <div class="action-row">
+              <button type="button" id="test-api-btn" class="btn btn-secondary" data-i18n="setTestBtn">Перевірити ключ</button>
+              <button type="button" id="save-ai-btn" class="btn btn-primary" data-i18n="setSaveBtn">Зберегти</button>
+            </div>
+            <p id="ai-test-result" class="feedback-line hidden"></p>
+          </div>
+        </details>
+
+        <!-- Language & Theme -->
+        <details class="card collapsible">
+          <summary class="collapsible-head">
+            <span data-i18n="setAppearTitle">Мова та тема</span>
+          </summary>
+          <div class="collapsible-body">
+            <p class="card-desc" data-i18n="setAppearDesc">Оберіть зручну мову інтерфейсу та спокійну палітру.</p>
+
+            <label class="field">
+              <span data-i18n="setLangLabel">Мова</span>
+              <select id="language-select" class="select">
+                <option value="uk">Українська (UK)</option>
+                <option value="en">English (EN)</option>
+                <option value="ru">Русский (RU)</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span data-i18n="setThemeLabel">Тема</span>
+              <select id="theme-select" class="select">
+                <option value="system" data-i18n="themeSystem">Системна</option>
+                <option value="light" data-i18n="themeLight">Світла (Warm Sand)</option>
+                <option value="dark" data-i18n="themeDark">Темна (Evening Calm)</option>
+              </select>
+            </label>
+          </div>
+        </details>
+
+        <!-- Password Lock -->
+        <details class="card collapsible">
+          <summary class="collapsible-head">
+            <span data-i18n="setLockTitle">Захист паролем</span>
+            <span id="lock-summary-pill" class="summary-pill">OFF</span>
+          </summary>
+          <div class="collapsible-body">
+            <p class="card-desc" data-i18n="setLockDesc">Захищає ліміт, правила та налаштування від швидких змін.</p>
+
+            <div id="lock-setup-area">
+              <label class="field">
+                <span data-i18n="setNewPassLabel">Новий пароль (8+ символів)</span>
+                <input id="new-password-input" type="password" class="input" data-i18n-placeholder="setNewPassPlaceholder" placeholder="Мінімум 8 символів" autocomplete="new-password" />
+              </label>
+              <p class="muted-hint" data-i18n="setPassHint">Використовуйте літери, цифри та символи для надійності.</p>
+              <div class="action-row">
+                <button type="button" id="enable-lock-btn" class="btn btn-primary" data-i18n="setEnableLockBtn">Увімкнути пароль</button>
+              </div>
+            </div>
+
+            <div id="lock-disable-area" class="hidden">
+              <label class="field">
+                <span data-i18n="setLockActive">Захист увімкнено</span>
+                <input id="disable-password-input" type="password" class="input" data-i18n-placeholder="setCurrentPassPlaceholder" placeholder="Введіть поточний пароль" autocomplete="current-password" />
+              </label>
+              <div class="action-row">
+                <button type="button" id="disable-lock-btn" class="btn btn-secondary" data-i18n="setDisableLockBtn">Вимкнути пароль</button>
+              </div>
+            </div>
+            <p id="lock-feedback" class="feedback-line hidden"></p>
+          </div>
+        </details>
+
+        <!-- Data & Cache -->
+        <details class="card collapsible">
+          <summary class="collapsible-head">
+            <span data-i18n="setDataTitle">Дані та кеш</span>
+          </summary>
+          <div class="collapsible-body">
+            <p class="card-desc" data-i18n="setDataDesc">Кеш зберігає попередні рішення класифікатора, щоб зменшити кількість запитів.</p>
+            <div class="action-col">
+              <button type="button" id="clear-cache-btn" class="btn btn-secondary btn-full" data-i18n="setClearCacheBtn">Очистити кеш</button>
+              <button type="button" id="reset-stats-btn" class="btn btn-secondary btn-full" data-i18n="setResetStatsBtn">Скинути статистику за сьогодні</button>
+            </div>
+          </div>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <!-- Password verification modal -->
+  <div id="password-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <h2 id="modal-title" data-i18n="modalTitle">Підтвердіть пароль</h2>
+      <p class="card-desc" data-i18n="modalDesc">Введіть пароль, щоб змінити захищені налаштування FocusTube.</p>
+      <form id="modal-form">
+        <input id="modal-password-input" type="password" class="input" data-i18n-placeholder="setCurrentPassPlaceholder" placeholder="Введіть поточний пароль" autocomplete="current-password" />
+        <p id="modal-error" class="feedback-line error hidden"></p>
+        <div class="action-row modal-actions">
+          <button type="button" id="modal-cancel-btn" class="btn btn-secondary" data-i18n="modalCancel">Скасувати</button>
+          <button type="submit" id="modal-confirm-btn" class="btn btn-primary" data-i18n="modalConfirm">Підтвердити</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="i18n.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
