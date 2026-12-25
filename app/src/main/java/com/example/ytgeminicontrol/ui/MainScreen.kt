@@ -4,7 +4,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -45,7 +49,9 @@ import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -79,8 +85,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -97,6 +106,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ytgeminicontrol.R
 import com.example.ytgeminicontrol.data.local.DailyWatchStatsEntity
@@ -519,26 +529,26 @@ private fun MinimalSegmentedTabs(
     onSelect: (Int) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MinimalPalette.SurfaceMuted,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp),
+                .padding(5.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             tabs.forEachIndexed { index, tab ->
                 val selected = index == selectedIndex
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = if (selected) MinimalPalette.Surface else Color.Transparent,
                     shadowElevation = if (selected) 1.dp else 0.dp,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 44.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .selectable(
                             selected = selected,
                             role = Role.Tab,
@@ -580,9 +590,13 @@ private fun OverviewTab(
 ) {
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        item {
+            DailyLimitCard(stats = state.todayStats)
+        }
+
         item {
             ServiceStatusCard(
                 isEnabled = state.isServiceEnabled,
@@ -607,10 +621,6 @@ private fun OverviewTab(
                     onDownloadClick = onDownloadLocalMl
                 )
             }
-        }
-
-        item {
-            DailyLimitCard(stats = state.todayStats)
         }
 
         item {
@@ -957,92 +967,228 @@ private fun ServiceStatusCard(
 
 @Composable
 private fun DailyLimitCard(stats: WatchStats) {
+    val isStrictZero = stats.dailyLimitMinutes == 0
+    val isExceeded = stats.isLimitExceeded
+    val isWindingDown = !isExceeded && stats.progressFraction >= 0.75f
     val progressPercent = (stats.progressFraction * 100).toInt()
     val progressCd = stringResource(R.string.daily_limit_progress_cd, progressPercent)
-    val limitLabel = if (stats.dailyLimitMinutes == 0) {
+
+    val limitLabel = if (isStrictZero) {
         stringResource(R.string.duration_zero_s)
     } else {
         stringResource(R.string.duration_minutes, stats.dailyLimitMinutes)
     }
 
+    val targetRemainingFraction = if (isStrictZero || isExceeded) {
+        0f
+    } else {
+        (1f - stats.progressFraction).coerceIn(0f, 1f)
+    }
+    val animatedRemaining by animateFloatAsState(
+        targetValue = targetRemainingFraction,
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "hero_remaining_ring"
+    )
+
+    val (statusText, statusBg, statusFg, ringColor) = when {
+        isStrictZero -> Quadruple(
+            stringResource(R.string.hero_status_strict),
+            MinimalPalette.NegativeBg,
+            MinimalPalette.NegativeFg,
+            MinimalPalette.NegativeFg
+        )
+        isExceeded -> Quadruple(
+            stringResource(R.string.hero_status_paused),
+            MinimalPalette.NegativeBg,
+            MinimalPalette.NegativeFg,
+            MinimalPalette.NegativeFg
+        )
+        isWindingDown -> Quadruple(
+            stringResource(R.string.hero_status_winding_down),
+            MinimalPalette.NeutralWarnBg,
+            MinimalPalette.NeutralWarnFg,
+            MinimalPalette.AccentDark
+        )
+        else -> Quadruple(
+            stringResource(R.string.hero_status_mindful),
+            MinimalPalette.PositiveBg,
+            MinimalPalette.PositiveFg,
+            MinimalPalette.RingActive
+        )
+    }
+
+    val ringTrackColor = MinimalPalette.RingTrack
+    val haloColor = if (isExceeded || isStrictZero) MinimalPalette.NegativeBg else MinimalPalette.AccentSoft
+
     MinimalCard {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = stringResource(R.string.daily_limit_card_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MinimalPalette.InkPrimary,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${formatDuration(stats.entertainmentSeconds)} / $limitLabel",
+                text = stringResource(R.string.hero_title),
                 style = MaterialTheme.typography.titleSmall,
-                color = if (stats.isLimitExceeded) MinimalPalette.NegativeFg else MinimalPalette.InkSecondary
+                color = MinimalPalette.InkSecondary,
+                textAlign = TextAlign.Center
             )
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-        LinearProgressIndicator(
-            progress = { stats.progressFraction },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .semantics {
-                    contentDescription = progressCd
-                },
-            color = if (stats.isLimitExceeded) MinimalPalette.NegativeFg else MinimalPalette.AccentDark,
-            trackColor = MinimalPalette.SurfaceMuted,
-            strokeCap = StrokeCap.Round
-        )
+            StatusPill(
+                text = statusText,
+                background = statusBg,
+                foreground = statusFg,
+                showDot = true
+            )
 
-        Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-        Text(
-            text = if (stats.isLimitExceeded) {
-                stringResource(R.string.daily_limit_exceeded)
-            } else {
-                stringResource(
-                    R.string.daily_limit_remaining,
-                    formatDuration(stats.remainingEntertainmentSeconds)
+            // Prominent calm circular focus timer ring
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(216.dp)
+                    .semantics {
+                        contentDescription = progressCd
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 15.dp.toPx()
+                    val haloStrokePx = 28.dp.toPx()
+                    val inset = haloStrokePx / 2f
+                    val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+                    val topLeft = Offset(inset, inset)
+
+                    // Subtle breathing ambient halo behind the ring
+                    drawArc(
+                        color = haloColor.copy(alpha = 0.45f),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = haloStrokePx, cap = StrokeCap.Round)
+                    )
+
+                    // Gentle warm sand track
+                    drawArc(
+                        color = ringTrackColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+
+                    // Remaining time arc
+                    if (animatedRemaining > 0.005f) {
+                        drawArc(
+                            color = ringColor,
+                            startAngle = -90f,
+                            sweepAngle = animatedRemaining * 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                    } else if (isExceeded || isStrictZero) {
+                        // Calm full subtle ring indicator when limit is reached / paused
+                        drawArc(
+                            color = ringColor.copy(alpha = 0.28f),
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                    }
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                ) {
+                    Text(
+                        text = if (isStrictZero || isExceeded) {
+                            stringResource(R.string.duration_zero_s)
+                        } else {
+                            formatDuration(stats.remainingEntertainmentSeconds)
+                        },
+                        fontSize = 32.sp,
+                        lineHeight = 36.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.8).sp,
+                        color = if (isStrictZero || isExceeded) MinimalPalette.NegativeFg else MinimalPalette.InkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.hero_left_label),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MinimalPalette.InkSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.hero_used_of,
+                            formatDuration(stats.entertainmentSeconds),
+                            limitLabel
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MinimalPalette.InkTertiary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (isExceeded || isStrictZero) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.daily_limit_exceeded),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MinimalPalette.InkSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp)
                 )
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MinimalPalette.InkSecondary
-        )
+            }
 
-        Spacer(modifier = Modifier.height(16.dp))
-        HorizontalDivider(color = MinimalPalette.Border)
-        Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(18.dp))
+            HorizontalDivider(color = MinimalPalette.Border)
+            Spacer(modifier = Modifier.height(14.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            StatTile(
-                label = stringResource(R.string.stat_education),
-                value = formatDuration(stats.educationSeconds),
-                modifier = Modifier.weight(1f)
-            )
-            StatTile(
-                label = stringResource(R.string.stat_entertainment),
-                value = formatDuration(stats.entertainmentSeconds),
-                modifier = Modifier.weight(1f)
-            )
-            StatTile(
-                label = stringResource(R.string.stat_blocked),
-                value = stats.blockedCount.toString(),
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                StatTile(
+                    label = stringResource(R.string.stat_education),
+                    value = formatDuration(stats.educationSeconds),
+                    subtitle = stringResource(R.string.stat_education_unlimited),
+                    highlighted = true,
+                    modifier = Modifier.weight(1f)
+                )
+                StatTile(
+                    label = stringResource(R.string.stat_entertainment),
+                    value = formatDuration(stats.entertainmentSeconds),
+                    modifier = Modifier.weight(1f)
+                )
+                StatTile(
+                    label = stringResource(R.string.stat_blocked),
+                    value = stats.blockedCount.toString(),
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }
+
+private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
 private fun FocusDashboardCard(
@@ -1134,7 +1280,7 @@ private fun FocusDashboardCard(
                     label = stringResource(R.string.focus_dashboard_regular),
                     value = formatDuration(regularSeconds),
                     progress = regularProgress,
-                    barColor = MinimalPalette.AccentDark
+                    barColor = MinimalPalette.RingActive
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -1226,7 +1372,7 @@ private fun FocusDashboardCard(
                                             modifier = Modifier
                                                 .weight(regularFraction)
                                                 .fillMaxSize()
-                                                .background(MinimalPalette.AccentDark)
+                                                .background(MinimalPalette.RingActive)
                                         )
                                     }
                                     if (shortFraction > 0.005f) {
@@ -1305,22 +1451,27 @@ private fun DashboardMetricBar(
 private fun StatTile(
     label: String,
     value: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    highlighted: Boolean = false
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MinimalPalette.SurfaceSubtle,
-        border = BorderStroke(1.dp, MinimalPalette.Border),
+        shape = RoundedCornerShape(16.dp),
+        color = if (highlighted) MinimalPalette.PositiveBg else MinimalPalette.SurfaceSubtle,
+        border = BorderStroke(
+            1.dp,
+            if (highlighted) MinimalPalette.PositiveFg.copy(alpha = 0.22f) else MinimalPalette.Border
+        ),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.Start
         ) {
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleMedium,
-                color = MinimalPalette.InkPrimary,
+                color = if (highlighted) MinimalPalette.PositiveFg else MinimalPalette.InkPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1328,10 +1479,21 @@ private fun StatTile(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MinimalPalette.InkSecondary,
+                color = if (highlighted) MinimalPalette.PositiveFg.copy(alpha = 0.85f) else MinimalPalette.InkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (subtitle != null) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    color = MinimalPalette.PositiveFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -1817,36 +1979,179 @@ private fun SettingsTab(
     val canSaveKey = apiKeyInput.trim().isNotEmpty() && apiKeyInput.trim() != state.settings.apiKey
     val canClearKey = state.settings.hasApiKey || apiKeyInput.isNotEmpty()
 
+    var limitsExpanded by rememberSaveable { mutableStateOf(true) }
+    var aiExpanded by rememberSaveable { mutableStateOf(false) }
+    var securityExpanded by rememberSaveable { mutableStateOf(false) }
+    var appearanceExpanded by rememberSaveable { mutableStateOf(false) }
+    var dataExpanded by rememberSaveable { mutableStateOf(false) }
+
+    val dailyLimitSummary = if (state.settings.dailyLimitMinutes == 0) {
+        stringResource(R.string.duration_zero_s)
+    } else {
+        stringResource(R.string.duration_minutes, state.settings.dailyLimitMinutes)
+    }
+    val shortFormSummary = if (state.settings.shortFormDailyLimitMinutes == 0) {
+        stringResource(R.string.short_form_zero_min)
+    } else {
+        stringResource(R.string.duration_minutes, state.settings.shortFormDailyLimitMinutes)
+    }
+    val aiSummary = state.settings.aiProvider.displayName + if (state.isLocalMlModelAvailable) " · ML" else ""
+    val securitySummary = stringResource(
+        if (state.settings.isPinEnabled) R.string.status_enabled else R.string.status_disabled
+    )
+    val appearanceSummary = AppLanguage.fromTag(activeLanguageTag)?.nativeLabel ?: activeLanguageTag
+    val dataSummary = pluralStringResource(
+        R.plurals.cached_video_count,
+        state.cacheCount,
+        state.cacheCount
+    )
+
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(bottom = 28.dp),
+        contentPadding = PaddingValues(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            AppearanceAndLanguageCard(
-                selectedLanguageTag = activeLanguageTag,
-                selectedThemeMode = state.settings.themeMode,
-                onSelectLanguage = onSelectLanguage,
-                onSelectThemeMode = onSelectThemeMode
-            )
+            ExpandableSettingsSection(
+                title = stringResource(R.string.settings_section_limits),
+                summary = stringResource(
+                    R.string.settings_section_limits_summary,
+                    dailyLimitSummary,
+                    shortFormSummary
+                ),
+                icon = Icons.Outlined.Schedule,
+                expanded = limitsExpanded,
+                onToggle = { limitsExpanded = !limitsExpanded }
+            ) {
+                var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+                val lockedUntilMs = state.settings.limitLockedUntilMs
+                LaunchedEffect(lockedUntilMs) {
+                    nowMs = System.currentTimeMillis()
+                    while (nowMs < lockedUntilMs) {
+                        kotlinx.coroutines.delay(30_000L)
+                        nowMs = System.currentTimeMillis()
+                    }
+                }
+                val remainingLockMs = (lockedUntilMs - nowMs).coerceAtLeast(0L)
+                val isLimitLocked = remainingLockMs > 0L
+
+                Text(
+                    text = stringResource(R.string.settings_limit_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MinimalPalette.InkPrimary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.settings_limit_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MinimalPalette.InkSecondary
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LIMIT_OPTIONS.forEach { minutes ->
+                        val selected = state.settings.dailyLimitMinutes == minutes
+                        val bgColor = when {
+                            selected && isLimitLocked -> MinimalPalette.AccentDark.copy(alpha = 0.5f)
+                            selected -> MinimalPalette.AccentDark
+                            isLimitLocked -> MinimalPalette.SurfaceSubtle
+                            else -> MinimalPalette.SurfaceMuted
+                        }
+                        val fgColor = when {
+                            selected -> MinimalPalette.OnAccent
+                            isLimitLocked -> MinimalPalette.InkTertiary
+                            else -> MinimalPalette.InkPrimary
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = bgColor,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .selectable(
+                                    selected = selected,
+                                    enabled = !isLimitLocked,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelectLimit(minutes) }
+                                )
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = if (minutes == 0) {
+                                        stringResource(R.string.duration_zero_s)
+                                    } else {
+                                        stringResource(R.string.duration_minutes, minutes)
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = fgColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isLimitLocked) {
+                    val remainingSeconds = ((remainingLockMs + 59_999L) / 60_000L) * 60L
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = MinimalPalette.InkSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.settings_limit_locked_until,
+                                formatDuration(remainingSeconds)
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MinimalPalette.InkSecondary
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = MinimalPalette.Border)
+                Spacer(modifier = Modifier.height(16.dp))
+
+                ShortFormLimitCard(
+                    currentLimitMinutes = state.settings.shortFormDailyLimitMinutes,
+                    lockedUntilMs = state.settings.shortFormLimitLockedUntilMs,
+                    allowTikTokDmVideos = state.settings.allowTikTokDmVideos,
+                    onSelectLimit = onSelectShortFormLimit,
+                    onToggleAllowTikTokDmVideos = onToggleAllowTikTokDmVideos,
+                    embedded = true
+                )
+            }
         }
 
         item {
-            MinimalCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Outlined.Key,
-                        contentDescription = null,
-                        tint = MinimalPalette.InkPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.settings_api_key_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MinimalPalette.InkPrimary
-                    )
-                }
+            ExpandableSettingsSection(
+                title = stringResource(R.string.settings_section_ai),
+                summary = aiSummary,
+                icon = Icons.Outlined.Key,
+                expanded = aiExpanded,
+                onToggle = { aiExpanded = !aiExpanded }
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.settings_api_key_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MinimalPalette.InkPrimary
+                )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = stringResource(R.string.settings_api_key_desc),
@@ -2047,11 +2352,11 @@ private fun SettingsTab(
                         Text(stringResource(R.string.action_save))
                     }
                 }
-            }
-        }
 
-        item {
-            MinimalCard {
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = MinimalPalette.Border)
+                Spacer(modifier = Modifier.height(16.dp))
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2066,20 +2371,11 @@ private fun SettingsTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.Shield,
-                                contentDescription = null,
-                                tint = MinimalPalette.InkPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.settings_local_ml_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MinimalPalette.InkPrimary
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.settings_local_ml_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MinimalPalette.InkPrimary
+                        )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = stringResource(R.string.settings_local_ml_desc),
@@ -2132,153 +2428,33 @@ private fun SettingsTab(
                     onDownloadAll = onDownloadLocalMl,
                     onUpdateWeights = onUpdateLocalMlWeights
                 )
+                }
             }
         }
 
         item {
-            var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
-            val lockedUntilMs = state.settings.limitLockedUntilMs
-            LaunchedEffect(lockedUntilMs) {
-                nowMs = System.currentTimeMillis()
-                while (nowMs < lockedUntilMs) {
-                    kotlinx.coroutines.delay(30_000L)
-                    nowMs = System.currentTimeMillis()
-                }
-            }
-            val remainingLockMs = (lockedUntilMs - nowMs).coerceAtLeast(0L)
-            val isLimitLocked = remainingLockMs > 0L
-
-            MinimalCard {
-                Text(
-                    text = stringResource(R.string.settings_limit_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MinimalPalette.InkPrimary
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.settings_limit_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MinimalPalette.InkSecondary
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-
+            ExpandableSettingsSection(
+                title = stringResource(R.string.settings_section_security),
+                summary = securitySummary,
+                icon = Icons.Outlined.Lock,
+                expanded = securityExpanded,
+                onToggle = { securityExpanded = !securityExpanded }
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    LIMIT_OPTIONS.forEach { minutes ->
-                        val selected = state.settings.dailyLimitMinutes == minutes
-                        val bgColor = when {
-                            selected && isLimitLocked -> MinimalPalette.AccentDark.copy(alpha = 0.5f)
-                            selected -> MinimalPalette.AccentDark
-                            isLimitLocked -> MinimalPalette.SurfaceSubtle
-                            else -> MinimalPalette.SurfaceMuted
-                        }
-                        val fgColor = when {
-                            selected -> MinimalPalette.OnAccent
-                            isLimitLocked -> MinimalPalette.InkTertiary
-                            else -> MinimalPalette.InkPrimary
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = bgColor,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .selectable(
-                                    selected = selected,
-                                    enabled = !isLimitLocked,
-                                    role = Role.RadioButton,
-                                    onClick = { onSelectLimit(minutes) }
-                                )
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = if (minutes == 0) {
-                                        stringResource(R.string.duration_zero_s)
-                                    } else {
-                                        stringResource(R.string.duration_minutes, minutes)
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = fgColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (isLimitLocked) {
-                    val remainingSeconds = ((remainingLockMs + 59_999L) / 60_000L) * 60L
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = null,
-                            tint = MinimalPalette.InkSecondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.settings_limit_locked_until,
-                                formatDuration(remainingSeconds)
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MinimalPalette.InkSecondary
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            ShortFormLimitCard(
-                currentLimitMinutes = state.settings.shortFormDailyLimitMinutes,
-                lockedUntilMs = state.settings.shortFormLimitLockedUntilMs,
-                allowTikTokDmVideos = state.settings.allowTikTokDmVideos,
-                onSelectLimit = onSelectShortFormLimit,
-                onToggleAllowTikTokDmVideos = onToggleAllowTikTokDmVideos
-            )
-        }
-
-        item {
-            MinimalCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
+                    Text(
+                        text = stringResource(R.string.settings_pin_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MinimalPalette.InkPrimary,
                         modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = null,
-                            tint = MinimalPalette.InkPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.settings_pin_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MinimalPalette.InkPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     StatusPill(
-                        text = stringResource(
-                            if (state.settings.isPinEnabled) R.string.status_enabled else R.string.status_disabled
-                        ),
+                        text = securitySummary,
                         background = if (state.settings.isPinEnabled) MinimalPalette.PositiveBg else MinimalPalette.SurfaceMuted,
                         foreground = if (state.settings.isPinEnabled) MinimalPalette.PositiveFg else MinimalPalette.InkSecondary
                     )
@@ -2361,17 +2537,35 @@ private fun SettingsTab(
         }
 
         item {
-            MinimalCard {
-                Text(
-                    text = stringResource(R.string.settings_data_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MinimalPalette.InkPrimary
+            ExpandableSettingsSection(
+                title = stringResource(R.string.appearance_section_title),
+                summary = appearanceSummary,
+                icon = Icons.Outlined.Palette,
+                expanded = appearanceExpanded,
+                onToggle = { appearanceExpanded = !appearanceExpanded }
+            ) {
+                AppearanceAndLanguageCard(
+                    selectedLanguageTag = activeLanguageTag,
+                    selectedThemeMode = state.settings.themeMode,
+                    onSelectLanguage = onSelectLanguage,
+                    onSelectThemeMode = onSelectThemeMode,
+                    embedded = true
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+            }
+        }
+
+        item {
+            ExpandableSettingsSection(
+                title = stringResource(R.string.settings_section_data),
+                summary = dataSummary,
+                icon = Icons.Outlined.Storage,
+                expanded = dataExpanded,
+                onToggle = { dataExpanded = !dataExpanded }
+            ) {
                 Text(
                     text = stringResource(
                         R.string.settings_data_desc,
-                        pluralStringResource(R.plurals.cached_video_count, state.cacheCount, state.cacheCount)
+                        dataSummary
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MinimalPalette.InkSecondary
@@ -2452,6 +2646,74 @@ private fun SettingsTab(
     }
 }
 
+@Composable
+private fun ExpandableSettingsSection(
+    title: String,
+    summary: String,
+    icon: ImageVector,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    MinimalCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClick = onToggle),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MinimalPalette.SurfaceMuted),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MinimalPalette.InkPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MinimalPalette.InkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!expanded && summary.isNotBlank()) {
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MinimalPalette.InkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                tint = MinimalPalette.InkSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(modifier = Modifier.padding(top = 14.dp)) {
+                HorizontalDivider(color = MinimalPalette.Border)
+                Spacer(modifier = Modifier.height(14.dp))
+                content()
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ShortFormLimitCard(
@@ -2459,7 +2721,8 @@ private fun ShortFormLimitCard(
     lockedUntilMs: Long,
     allowTikTokDmVideos: Boolean,
     onSelectLimit: (Int) -> Unit,
-    onToggleAllowTikTokDmVideos: (Boolean) -> Unit
+    onToggleAllowTikTokDmVideos: (Boolean) -> Unit,
+    embedded: Boolean = false
 ) {
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(lockedUntilMs) {
@@ -2472,10 +2735,10 @@ private fun ShortFormLimitCard(
     val remainingLockMs = (lockedUntilMs - nowMs).coerceAtLeast(0L)
     val isLocked = remainingLockMs > 0L
 
-    MinimalCard {
+    val body: @Composable () -> Unit = {
         Text(
             text = stringResource(R.string.settings_short_form_limit_title),
-            style = MaterialTheme.typography.titleMedium,
+            style = if (embedded) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
             color = MinimalPalette.InkPrimary
         )
         Spacer(modifier = Modifier.height(4.dp))
@@ -2588,6 +2851,12 @@ private fun ShortFormLimitCard(
             )
         }
     }
+
+    if (embedded) {
+        Column(modifier = Modifier.fillMaxWidth()) { body() }
+    } else {
+        MinimalCard { body() }
+    }
 }
 
 @Composable
@@ -2595,25 +2864,27 @@ private fun AppearanceAndLanguageCard(
     selectedLanguageTag: String,
     selectedThemeMode: AppThemeMode,
     onSelectLanguage: (String) -> Unit,
-    onSelectThemeMode: (AppThemeMode) -> Unit
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    embedded: Boolean = false
 ) {
-    MinimalCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Outlined.Palette,
-                contentDescription = null,
-                tint = MinimalPalette.InkPrimary,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = stringResource(R.string.appearance_section_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MinimalPalette.InkPrimary
-            )
+    val body: @Composable () -> Unit = {
+        if (!embedded) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.Palette,
+                    contentDescription = null,
+                    tint = MinimalPalette.InkPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.appearance_section_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MinimalPalette.InkPrimary
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = stringResource(R.string.appearance_language_label),
             style = MaterialTheme.typography.bodySmall,
@@ -2642,6 +2913,12 @@ private fun AppearanceAndLanguageCard(
             selectedKey = selectedThemeMode.name,
             onSelect = { key -> onSelectThemeMode(AppThemeMode.fromRaw(key)) }
         )
+    }
+
+    if (embedded) {
+        Column(modifier = Modifier.fillMaxWidth()) { body() }
+    } else {
+        MinimalCard { body() }
     }
 }
 
@@ -2703,12 +2980,12 @@ private fun MinimalCard(
     content: @Composable () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(24.dp),
         color = MinimalPalette.Surface,
         border = BorderStroke(1.dp, MinimalPalette.Border),
         modifier = modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(20.dp)) {
             content()
         }
     }

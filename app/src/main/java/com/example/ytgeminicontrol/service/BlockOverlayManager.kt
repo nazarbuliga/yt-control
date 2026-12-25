@@ -565,20 +565,21 @@ class BlockOverlayManager(
     }
 
     private fun applyThemeColors(isDark: Boolean) {
-        val backdropColor = if (isDark) Color.parseColor("#F50F1115") else Color.parseColor("#F2F6F6F7")
-        val cardColor = if (isDark) Color.parseColor("#FF171A21") else Color.parseColor("#FFFFFFFF")
-        val cardStrokeColor = if (isDark) Color.parseColor("#FF2A2F3A") else Color.parseColor("#FFE4E5E9")
-        val titleColor = if (isDark) Color.parseColor("#FFF3F4F6") else Color.parseColor("#FF18181B")
-        val msgColor = if (isDark) Color.parseColor("#FFB4BAC5") else Color.parseColor("#FF555963")
-        val btnBgColor = if (isDark) Color.parseColor("#FFE5E7EB") else Color.parseColor("#FF232429")
-        val btnFgColor = if (isDark) Color.parseColor("#FF111318") else Color.WHITE
-        val inputBgColor = if (isDark) Color.parseColor("#FF0F1115") else Color.parseColor("#FFF4F4F5")
-        val errorColor = if (isDark) Color.parseColor("#FFF87171") else Color.parseColor("#FFDC2626")
+        // Calm wellness palette matching FocusTubeColors in Theme.kt
+        val backdropColor = if (isDark) Color.parseColor("#F5151311") else Color.parseColor("#F2F7F3EE")
+        val cardColor = if (isDark) Color.parseColor("#FF1E1B18") else Color.parseColor("#FFFFFDFB")
+        val cardStrokeColor = if (isDark) Color.parseColor("#FF342F2A") else Color.parseColor("#FFE5DDD2")
+        val titleColor = if (isDark) Color.parseColor("#FFF4EFE9") else Color.parseColor("#FF2A2622")
+        val msgColor = if (isDark) Color.parseColor("#FFBDB4A8") else Color.parseColor("#FF625A51")
+        val btnBgColor = if (isDark) Color.parseColor("#FFE08B5E") else Color.parseColor("#FFB5582C")
+        val btnFgColor = if (isDark) Color.parseColor("#FF1A1410") else Color.WHITE
+        val inputBgColor = if (isDark) Color.parseColor("#FF24201C") else Color.parseColor("#FFFAF6F1")
+        val errorColor = if (isDark) Color.parseColor("#FFE89B8B") else Color.parseColor("#FF8E3D2E")
 
         overlayView?.setBackgroundColor(backdropColor)
         cardView?.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(20).toFloat()
+            cornerRadius = dp(28).toFloat()
             setColor(cardColor)
             setStroke(dp(1), cardStrokeColor)
         }
@@ -589,7 +590,7 @@ class BlockOverlayManager(
             setHintTextColor(msgColor)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(10).toFloat()
+                cornerRadius = dp(14).toFloat()
                 setColor(inputBgColor)
                 setStroke(dp(1), cardStrokeColor)
             }
@@ -599,7 +600,7 @@ class BlockOverlayManager(
             setTextColor(btnFgColor)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(12).toFloat()
+                cornerRadius = dp(16).toFloat()
                 setColor(btnBgColor)
             }
         }
@@ -607,7 +608,7 @@ class BlockOverlayManager(
             setTextColor(titleColor)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(12).toFloat()
+                cornerRadius = dp(16).toFloat()
                 setColor(Color.TRANSPARENT)
                 setStroke(dp(1), cardStrokeColor)
             }

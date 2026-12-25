@@ -28,6 +28,7 @@ data class FocusTubeColors(
     val inkSecondary: Color,
     val inkTertiary: Color,
     val accent: Color,
+    val accentSoft: Color,
     val onAccent: Color,
     val positiveBg: Color,
     val positiveFg: Color,
@@ -35,48 +36,58 @@ data class FocusTubeColors(
     val neutralWarnFg: Color,
     val negativeBg: Color,
     val negativeFg: Color,
+    val ringTrack: Color,
+    val ringActive: Color,
     val isDark: Boolean
 )
 
+// Calm wellness palette inspired by Headspace (warm sand/terracotta),
+// Forest (grounding sage greens), Endel (low-glare evening charcoal), and Opal (restraint).
 val LightFocusTubeColors = FocusTubeColors(
-    canvas = Color(0xFFF6F6F7),
-    surface = Color(0xFFFFFFFF),
-    surfaceMuted = Color(0xFFEEEEF1),
-    surfaceSubtle = Color(0xFFF9F9FA),
-    border = Color(0xFFE4E5E9),
-    borderStrong = Color(0xFFD1D3DA),
-    inkPrimary = Color(0xFF18181B),
-    inkSecondary = Color(0xFF555963),
-    inkTertiary = Color(0xFF6B707B), // WCAG AA >= 4.9:1 on #FFFFFF
-    accent = Color(0xFF232429),
-    onAccent = Color.White,
-    positiveBg = Color(0xFFEDF6F0),
-    positiveFg = Color(0xFF1E5C3B),
-    neutralWarnBg = Color(0xFFF7F2E8),
-    neutralWarnFg = Color(0xFF704D18),
-    negativeBg = Color(0xFFFAF0F0),
-    negativeFg = Color(0xFF8A2E2E),
+    canvas = Color(0xFFF7F3EE),
+    surface = Color(0xFFFFFDFB),
+    surfaceMuted = Color(0xFFEFE9E0),
+    surfaceSubtle = Color(0xFFFAF6F1),
+    border = Color(0xFFE5DDD2),
+    borderStrong = Color(0xFFD4C9BA),
+    inkPrimary = Color(0xFF2A2622),
+    inkSecondary = Color(0xFF625A51),
+    inkTertiary = Color(0xFF756C61), // WCAG AA >= 4.7:1 on #FFFDFB
+    accent = Color(0xFFB5582C), // Warm terracotta (WCAG AA >= 4.7:1 with white)
+    accentSoft = Color(0xFFF6E5DB),
+    onAccent = Color(0xFFFFFFFF),
+    positiveBg = Color(0xFFE6F0EA),
+    positiveFg = Color(0xFF2C5E44),
+    neutralWarnBg = Color(0xFFF7EFE1),
+    neutralWarnFg = Color(0xFF7A561F),
+    negativeBg = Color(0xFFF6E7E3),
+    negativeFg = Color(0xFF8E3D2E),
+    ringTrack = Color(0xFFEAE1D5),
+    ringActive = Color(0xFF3F7356),
     isDark = false
 )
 
 val DarkFocusTubeColors = FocusTubeColors(
-    canvas = Color(0xFF0F1115),
-    surface = Color(0xFF171A21),
-    surfaceMuted = Color(0xFF222630),
-    surfaceSubtle = Color(0xFF1C2029),
-    border = Color(0xFF2A2F3A),
-    borderStrong = Color(0xFF3A4150),
-    inkPrimary = Color(0xFFF3F4F6),
-    inkSecondary = Color(0xFFB4BAC5),
-    inkTertiary = Color(0xFF8E96A4),
-    accent = Color(0xFFE5E7EB),
-    onAccent = Color(0xFF111318),
-    positiveBg = Color(0xFF14291E),
-    positiveFg = Color(0xFF6EE7A0),
-    neutralWarnBg = Color(0xFF2D2514),
-    neutralWarnFg = Color(0xFFFCD34D),
-    negativeBg = Color(0xFF31191B),
-    negativeFg = Color(0xFFFCA5A5),
+    canvas = Color(0xFF151311),
+    surface = Color(0xFF1E1B18),
+    surfaceMuted = Color(0xFF2A2622),
+    surfaceSubtle = Color(0xFF24201C),
+    border = Color(0xFF342F2A),
+    borderStrong = Color(0xFF48413A),
+    inkPrimary = Color(0xFFF4EFE9),
+    inkSecondary = Color(0xFFBDB4A8),
+    inkTertiary = Color(0xFF968C80),
+    accent = Color(0xFFE08B5E),
+    accentSoft = Color(0xFF332219),
+    onAccent = Color(0xFF1A1410),
+    positiveBg = Color(0xFF1B2C23),
+    positiveFg = Color(0xFF7FC99E),
+    neutralWarnBg = Color(0xFF2E2517),
+    neutralWarnFg = Color(0xFFE6BE78),
+    negativeBg = Color(0xFF311E1A),
+    negativeFg = Color(0xFFE89B8B),
+    ringTrack = Color(0xFF2E2924),
+    ringActive = Color(0xFF6BB88D),
     isDark = true
 )
 
@@ -103,6 +114,8 @@ object MinimalPalette {
         @Composable @ReadOnlyComposable get() = LocalFocusTubeColors.current.inkTertiary
     val AccentDark: Color
         @Composable @ReadOnlyComposable get() = LocalFocusTubeColors.current.accent
+    val AccentSoft: Color
+        @Composable @ReadOnlyComposable get() = LocalFocusTubeColors.current.accentSoft
     val OnAccent: Color
         @Composable @ReadOnlyComposable get() = LocalFocusTubeColors.current.onAccent
 
@@ -118,6 +131,10 @@ object MinimalPalette {
         @Composable @ReadOnlyComposable get() = LocalFocusTubeColors.current.negativeBg
     val NegativeFg: Color
         @Composable @ReadOnlyComposable get() = LocalFocusTubeColors.current.negativeFg
+    val RingTrack: Color
+        @Composable @ReadOnlyComposable get() = LocalFocusTubeColors.current.ringTrack
+    val RingActive: Color
+        @Composable @ReadOnlyComposable get() = LocalFocusTubeColors.current.ringActive
 }
 
 private val MinimalLightColorScheme = lightColorScheme(

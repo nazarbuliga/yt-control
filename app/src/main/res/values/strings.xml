@@ -25,9 +25,9 @@
     <string name="action_set">Set</string>
 
     <!-- Overlay -->
-    <string name="overlay_title">Access temporarily restricted</string>
-    <string name="overlay_dismiss">Got it</string>
-    <string name="overlay_limit_exceeded_msg">Daily YouTube limit (%1$d min) has been reached. Take a break until tomorrow.</string>
+    <string name="overlay_title">Time for a gentle pause</string>
+    <string name="overlay_dismiss">Take a break</string>
+    <string name="overlay_limit_exceeded_msg">Your daily entertainment limit (%1$d min) is reached. Educational videos remain available — take a calm pause until tomorrow.</string>
 
     <!-- Service status & onboarding -->
     <string name="service_active_title">Guard service is active</string>
@@ -228,4 +228,19 @@
     <string name="msg_export_csv_success">Exported %1$d cached videos</string>
     <string name="msg_export_csv_empty">Cache is empty — nothing to export</string>
     <string name="msg_export_csv_error">Failed to export CSV file</string>
+
+    <!-- Calm wellness hero & grouped settings -->
+    <string name="hero_title">Entertainment time left today</string>
+    <string name="hero_status_mindful">Mindful browsing</string>
+    <string name="hero_status_winding_down">Winding down</string>
+    <string name="hero_status_paused">Time for a pause</string>
+    <string name="hero_status_strict">Entertainment paused</string>
+    <string name="hero_used_of">%1$s used of %2$s</string>
+    <string name="hero_left_label">remaining today</string>
+    <string name="stat_education_unlimited">∞ Unlimited</string>
+    <string name="settings_section_limits">Daily limits &amp; rhythm</string>
+    <string name="settings_section_limits_summary">%1$s · Shorts %2$s</string>
+    <string name="settings_section_ai">AI &amp; offline filter</string>
+    <string name="settings_section_security">Safety &amp; PIN lock</string>
+    <string name="settings_section_data">Data &amp; export</string>
 </resources>

@@ -25,9 +25,9 @@
     <string name="action_set">Задать</string>
 
     <!-- Overlay -->
-    <string name="overlay_title">Доступ временно ограничен</string>
-    <string name="overlay_dismiss">Понятно</string>
-    <string name="overlay_limit_exceeded_msg">Дневной лимит YouTube (%1$d мин) исчерпан. Сделайте перерыв до завтра.</string>
+    <string name="overlay_title">Время для спокойной паузы</string>
+    <string name="overlay_dismiss">Сделать перерыв</string>
+    <string name="overlay_limit_exceeded_msg">Дневной лимит развлечений (%1$d мин) исчерпан. Обучающие видео остаются доступными — отдохните до завтра.</string>
 
     <!-- Service status & onboarding -->
     <string name="service_active_title">Служба контроля активна</string>
@@ -232,4 +232,19 @@
     <string name="msg_export_csv_success">Экспортировано %1$d проверенных видео</string>
     <string name="msg_export_csv_empty">Кэш пуст — нечего экспортировать</string>
     <string name="msg_export_csv_error">Не удалось экспортировать CSV-файл</string>
+
+    <!-- Calm wellness hero & grouped settings -->
+    <string name="hero_title">Развлечения на сегодня</string>
+    <string name="hero_status_mindful">Осознанный просмотр</string>
+    <string name="hero_status_winding_down">Пора завершать</string>
+    <string name="hero_status_paused">Время для паузы</string>
+    <string name="hero_status_strict">Развлечения на паузе</string>
+    <string name="hero_used_of">Использовано %1$s из %2$s</string>
+    <string name="hero_left_label">осталось сегодня</string>
+    <string name="stat_education_unlimited">∞ Без лимита</string>
+    <string name="settings_section_limits">Дневные лимиты и ритм</string>
+    <string name="settings_section_limits_summary">%1$s · Shorts %2$s</string>
+    <string name="settings_section_ai">ИИ и офлайн-фильтр</string>
+    <string name="settings_section_security">Безопасность и PIN-код</string>
+    <string name="settings_section_data">Данные и экспорт</string>
 </resources>

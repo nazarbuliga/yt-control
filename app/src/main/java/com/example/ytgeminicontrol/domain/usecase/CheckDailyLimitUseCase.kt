@@ -34,7 +34,7 @@ class CheckDailyLimitUseCase @Inject constructor(
         stats: WatchStats,
         settings: AppSettings
     ): LimitDecision {
-        // Shorts check
+        // Shorts check (separate existing rules remain untouched)
         if (classification.category == ContentCategory.SHORTS &&
             (settings.blockShorts || !classification.allow)
         ) {
@@ -44,7 +44,18 @@ class CheckDailyLimitUseCase @Inject constructor(
             )
         }
 
-        // Explicitly disallowed content (blacklist or harmful/prohibited)
+        // Fail-open fallback (e.g. HTTP 503/network error): never block on transient errors
+        if (classification.source == ClassificationSource.FALLBACK) {
+            return LimitDecision.Allow
+        }
+
+        // All non-Shorts entertainment (from AI, local ML, cache, or even channel blacklist)
+        // is allowed until the daily entertainment limit is exhausted.
+        if (classification.category == ContentCategory.ENTERTAINMENT) {
+            return evaluateDailyLimit(stats, settings)
+        }
+
+        // Explicitly disallowed non-entertainment content
         if (!classification.allow) {
             return LimitDecision.Block(
                 type = BlockReasonType.CONTENT_BLOCKED,
@@ -52,17 +63,19 @@ class CheckDailyLimitUseCase @Inject constructor(
             )
         }
 
-        // Fail-open fallback (e.g. HTTP 503/network error when allow=true): never block on transient errors
-        if (classification.source == ClassificationSource.FALLBACK) {
-            return LimitDecision.Allow
-        }
-
         // Education / self-development has no daily time limit
         if (classification.category == ContentCategory.EDUCATION) {
             return LimitDecision.Allow
         }
 
-        // Entertainment / Shorts (when shorts not outright blocked) consume daily limit
+        // Shorts (when shorts not outright blocked) consume daily limit
+        return evaluateDailyLimit(stats, settings)
+    }
+
+    private fun evaluateDailyLimit(
+        stats: WatchStats,
+        settings: AppSettings
+    ): LimitDecision {
         return if (stats.isLimitExceeded) {
             val message = if (settings.dailyLimitMinutes == 0) {
                 "Режим 0 с: розважальний контент заблоковано"

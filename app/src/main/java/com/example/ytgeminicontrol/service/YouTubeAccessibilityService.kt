@@ -30,6 +30,7 @@ import com.example.ytgeminicontrol.domain.model.ContentCategory
 import com.example.ytgeminicontrol.domain.model.ContentClassification
 import com.example.ytgeminicontrol.domain.model.VideoInfo
 import com.example.ytgeminicontrol.domain.usecase.AnalyzeVideoUseCase
+import com.example.ytgeminicontrol.domain.usecase.BlockReasonType
 import com.example.ytgeminicontrol.domain.usecase.CheckDailyLimitUseCase
 import com.example.ytgeminicontrol.domain.usecase.LimitDecision
 import java.util.Locale
@@ -579,8 +580,16 @@ class YouTubeAccessibilityService : AccessibilityService() {
             val stats = checkDailyLimitUseCase.getTodayStats(settings.dailyLimitMinutes)
             val decision = checkDailyLimitUseCase.evaluate(existingSession.classification, stats, settings)
             if (decision is LimitDecision.Block) {
-                setBlockedState(currentKey, decision.message)
-                enforceBlock(decision.message)
+                val blockMessage = if (
+                    decision.type == BlockReasonType.DAILY_LIMIT_EXCEEDED &&
+                    settings.dailyLimitMinutes > 0
+                ) {
+                    localizedString(R.string.overlay_limit_exceeded_msg, settings.dailyLimitMinutes)
+                } else {
+                    decision.message
+                }
+                setBlockedState(currentKey, blockMessage)
+                enforceBlock(blockMessage)
                 clearActiveSession(flushPending = true)
             }
             return
@@ -604,43 +613,8 @@ class YouTubeAccessibilityService : AccessibilityService() {
         val settings = currentSettings
         val preStats = checkDailyLimitUseCase.getTodayStats(settings.dailyLimitMinutes)
 
-        // Pure daily timer mode (limit > 0):
-        // Do NOT run AI classification or block any videos while time remains.
-        // Once the daily limit is exhausted, pause and show the limit-exceeded overlay.
-        if (settings.dailyLimitMinutes > 0) {
-            if (!isYouTubeForeground() || !isScreenInteractive()) {
-                clearActiveSession(flushPending = true)
-                clearShortFormSession(flushPending = true)
-                clearShortFormBlockedState()
-                return
-            }
-            if (preStats.isLimitExceeded) {
-                val msg = localizedString(R.string.overlay_limit_exceeded_msg, settings.dailyLimitMinutes)
-                Log.d(
-                    TAG,
-                    "timerMode: daily limit exceeded (${settings.dailyLimitMinutes}m) for '${videoInfo.title}'"
-                )
-                setBlockedState(videoInfo.cacheKey, msg)
-                enforceBlock(msg)
-                clearActiveSession(flushPending = true)
-            } else {
-                val timerClassification = ContentClassification(
-                    allow = true,
-                    category = if (videoInfo.isShorts) ContentCategory.SHORTS else ContentCategory.ENTERTAINMENT,
-                    reason = "",
-                    source = ClassificationSource.DB_CACHE
-                )
-                Log.d(
-                    TAG,
-                    "timerMode: allowing '${videoInfo.title}' without AI " +
-                        "(${preStats.remainingEntertainmentSeconds}s left of ${settings.dailyLimitMinutes}m)"
-                )
-                clearBlockedState()
-                switchActiveSession(videoInfo.cacheKey, timerClassification)
-            }
-            return
-        }
-
+        // Always analyze non-Shorts videos (Local Rules -> Cache -> Local ML -> AI) and log to DB
+        // so that EDUCATION stays unlimited and never counts toward the entertainment daily limit.
         val classification = analyzeVideoUseCase(
             video = videoInfo,
             settingsOverride = settings,
@@ -672,8 +646,16 @@ class YouTubeAccessibilityService : AccessibilityService() {
                         activeRoot = null
                     )
                 } else {
-                    setBlockedState(videoInfo.cacheKey, decision.message)
-                    enforceBlock(decision.message)
+                    val blockMessage = if (
+                        decision.type == BlockReasonType.DAILY_LIMIT_EXCEEDED &&
+                        latestSettings.dailyLimitMinutes > 0
+                    ) {
+                        localizedString(R.string.overlay_limit_exceeded_msg, latestSettings.dailyLimitMinutes)
+                    } else {
+                        decision.message
+                    }
+                    setBlockedState(videoInfo.cacheKey, blockMessage)
+                    enforceBlock(blockMessage)
                 }
                 clearActiveSession(flushPending = true)
             }
